@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import List
 
 from config import cfg
+from capture.sources import ALLOWED_SOURCES
 
 
 @dataclass(frozen=True)
@@ -62,12 +63,11 @@ class CaptureConfig:
                 f"capture.source_priority doit être une liste non vide, "
                 f"reçu {self.source_priority!r}"
             )
-        allowed = {"dxcam", "cv2", "mss", "wgc"}
-        invalid = [s for s in self.source_priority if s not in allowed]
+        invalid = [s for s in self.source_priority if s not in ALLOWED_SOURCES]
         if invalid:
             raise ValueError(
                 f"capture.source_priority contient des valeurs inconnues {invalid}, "
-                f"autorisées : {sorted(allowed)}"
+                f"autorisées : {sorted(ALLOWED_SOURCES)}"
             )
         if not isinstance(self.probe_timeout_s, (int, float)) or self.probe_timeout_s <= 0:
             raise ValueError(

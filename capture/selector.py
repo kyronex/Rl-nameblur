@@ -32,6 +32,7 @@ from time import perf_counter, sleep
 from typing import Dict, Optional, Type
 
 from capture.base import CaptureSource, CaptureSourceNotFound
+from capture.sources import ALLOWED_SOURCES
 from capture.config import CaptureConfig
 from capture.dxcam_source import DXCamSource
 from capture.cv2_source import Cv2Source
@@ -45,12 +46,9 @@ log = logging.getLogger("capture.selector")
 _PROBE_GRAB_BACKOFF_S = 0.005
 
 # Registry des sources disponibles — point d'extension unique.
-_SOURCE_REGISTRY: Dict[str, Type[CaptureSource]] = {
-    "dxcam": DXCamSource,
-    "cv2": Cv2Source,
-    "mss": MSSSource,
-    "wgc":   WgcSource,
-}
+_SOURCE_REGISTRY: Dict[str, Type[CaptureSource]] = dict(zip(
+    ALLOWED_SOURCES, (DXCamSource, Cv2Source, MSSSource, WgcSource)
+))
 
 
 class SourceSelector:

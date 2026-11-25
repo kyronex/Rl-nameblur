@@ -4,269 +4,264 @@
 #  CAPTURE
 # ═══════════════════════════════════════════════════════════════════
 screen:
-  width: 1920 # Résolution de capture — doit correspondre à la résolution réelle de l'écran source (main.py / TrackerConfig)
-  height: 1080 # Résolution de capture — doit correspondre à la résolution réelle de l'écran source (main.py / TrackerConfig)
-  capture_fps: 120 # Fréquence de capture écran — pilote la boucle principale (main.py)
-  vcam_fps: 120 # Fréquence de sortie vers la caméra virtuelle — indépendant du capture_fps (main.py)
+  width: 1920 # Résolution de capture — doit correspondre à la résolution réelle de l'écran source (main.py / TrackerConfig)  # [FROID]
+  height: 1080 # Résolution de capture — doit correspondre à la résolution réelle de l'écran source (main.py / TrackerConfig)  # [FROID]
+  capture_fps: 120 # Fréquence de capture écran — pilote la boucle principale (main.py)  # [FROID]
+  vcam_fps: 120 # Fréquence de sortie vers la caméra virtuelle — indépendant du capture_fps (main.py)  # [FROID]
 
 capture:
-  source_priority: ["wgc", "dxcam", "cv2", "mss"] # Ordre de tentative — première source validée par probe = retenue (capture/selector.py)
-  probe_timeout_s: 0.5 # Durée max (s) pour valider une source (start + N frames + stop) — (capture/selector.py)
-  probe_min_frames: 1 # Nombre min de frames valides pendant la probe pour valider la source — (capture/selector.py)
+  source_priority: ["wgc", "dxcam", "cv2", "mss"] # Ordre de tentative — première source validée par probe = retenue (capture/selector.py)  # [FROID]
+  probe_timeout_s: 0.5 # Durée max (s) pour valider une source (start + N frames + stop) — (capture/selector.py)  # [FROID]
+  probe_min_frames: 1 # Nombre min de frames valides pendant la probe pour valider la source — (capture/selector.py)  # [FROID]
   cv2:
-    device_name: "OBS" # Substring (case-insensitive) recherchée dans les noms DirectShow — (capture/cv2_source.py)
+    device_name: "OBS" # Substring (case-insensitive) recherchée dans les noms DirectShow — (capture/cv2_source.py)  # [FROID]
   mss:
-    monitor_index: 1 # Moniteur selectionner par mss — (capture/mss_source.py)
+    monitor_index: 1 # Moniteur selectionner par mss — (capture/mss_source.py)  # [FROID]
   wgc:
-    target: "monitor" # "monitor" | "window"
-    monitor_index: 1 # utilisé si target=monitor (1 = primaire)
+    target: "monitor" # "monitor" | "window"  # [FROID]
+    monitor_index: 1 # utilisé seulement si target: monitor (1 = primaire)  # [FROID]
     #window_name: "Rocket League" # utilisé si target=window (substring match
-    window_name: "Player" # utilisé si target=window (substring match
+    window_name: "Player" # utilisé si target=window (substring match  # [FROID]
 # ═══════════════════════════════════════════════════════════════════
 #  DÉTECTION
 # ═══════════════════════════════════════════════════════════════════
 detect:
   slow:
-    scale: 2.0 # Facteur de downscale de la frame (detect.py › detect_plates / _build_params)
+    scale: 2.0 # Facteur de downscale de la frame (detect.py › detect_plates / _build_params)  # [CHAUD]
+  mask: # seuils employés par detection/mask.py, rechargés à chaque calcul
+    white_gray_threshold: 210 # seuil de gris du masque blanc (0..255)  # [CHAUD]
+    sobel_threshold: 40 # seuil Sobel (0..255)  # [CHAUD]
+    saturation_variance_threshold: 10000 # seuil de variance saturation avant division par 4  # [CHAUD]
+    total_variance_threshold: 28500 # seuil de variance totale avant division par 4  # [CHAUD]
   fast:
-    enabled: true # Active le FastTracker (thread parallèle de suivi inter-frames ) — (main.py › bootstrap).
-    template_refresh_ms: 350 # RC-NCC-age : âge max (ms) avant re-capture.
-    ncc_refresh_gate: 0.35 # Seuil NCC mini pour rafraîchir le template. Indépendant de ncc_v_gate (suivi).
-    max_stale_frames: 10 # Nbr de frames consécutives où le tracking NCC échoue avant d'émettre rect=None  — (fast_track_thread.py › _worker).
-    ncc_threshold: 0.4 # Seuil NCC mini pour valider un match template→ROI — (fast_track_thread.py › _ncc_on_roi via detect.py › ncc_match).
-    event_timeout_s: 0.5 # Timeout max (s) d'attente d'une nouvelle frame dans le worker — (fast_track_thread.py › _worker)..
-    max_v_px_per_s: 2000.0 # Vélocité max (px/s) pour clamp de vx_f/vy_f — (fast_track_thread.py › _worker phase NCC).
-    ncc_v_gate: 0.55 # Seuil NCC mini pour accepter une velocie fast (vx_f/vy_f).  En dessous: velocie rejetee, on garde l'ancienne valeur .
-    drift_sync_threshold_px: 20.0 # re-sync template si drift OF > seuil au skip
-    bypass_streak_max: 2 # LOST forcé au-delà de N bypass consécutifs
-  hsv:
-    white_core: # Seuils HSV du blanc "strict" (cœur du cartouche) — Zone haute luminance, saturation très basse.
-      lower: [0, 0, 200]
-      upper: [230, 35, 255]
-    white_ext: # Seuils HSV du blanc "étendu" (halo/anti-aliasing autour du cœur) — utilisé pour dilatation conditionnelle.
-      lower: [0, 0, 210]
-      upper: [180, 35, 255]
+    enabled: true # Active le FastTracker (thread parallèle de suivi inter-frames ) — (main.py › bootstrap).  # [FROID]
+    template_refresh_ms: 350 # RC-NCC-age : âge max (ms) avant re-capture.  # [CHAUD]
+    ncc_refresh_gate: 0.35 # Seuil NCC mini pour rafraîchir le template. Indépendant de ncc_v_gate (suivi).  # [CHAUD]
+    max_stale_frames: 10 # Nbr de frames consécutives où le tracking NCC échoue avant d'émettre rect=None  — (fast_track_thread.py › _worker).  # [CHAUD]
+    ncc_threshold: 0.4 # Seuil NCC mini pour valider un match template→ROI — (fast_track_thread.py › _ncc_on_roi via detect.py › ncc_match).  # [CHAUD]
+    event_timeout_s: 0.5 # Timeout max (s) d'attente d'une nouvelle frame dans le worker — (fast_track_thread.py › _worker)..  # [CHAUD]
+    max_v_px_per_s: 2000.0 # Vélocité max (px/s) pour clamp de vx_f/vy_f — (fast_track_thread.py › _worker phase NCC).  # [CHAUD]
+    ncc_v_gate: 0.55 # Seuil NCC mini pour accepter une velocie fast (vx_f/vy_f).  En dessous: velocie rejetee, on garde l'ancienne valeur .  # [CHAUD]
+    drift_sync_threshold_px: 20.0 # re-sync template si drift OF > seuil au skip  # [CHAUD]
+    bypass_streak_max: 2 # LOST forcé au-delà de N bypass consécutifs  # [CHAUD]
   morpho:
     white_dilate: # Kernel "letter_connect" — Étape 2b du pipeline
-      width: 20
-      height: 10
-      iterations: 1
+      width: 20 # [CHAUD]
+      height: 10 # [CHAUD]
+      iterations: 1 # [CHAUD]
     close: # Kernel "gap_fill" — Étape 7a du pipeline
-      width: 10
-      height: 3
+      width: 10 # [CHAUD]
+      height: 3 # [CHAUD]
     merge: # Seuils de fusion de boîtes proches — Étape 6 (refine_and_merge)
-      max_gap_x: 30
-      max_gap_y: 2
+      max_gap_x: 30 # [CHAUD]
+      max_gap_y: 2 # [CHAUD]
   adjust: # Ajustement fin des boîtes détectées : ré-expansion/recadrage autour du contenu réel du cartouche
-    max_expand_x_ratio: 0.5 # Expansion horizontale max autorisée, en ratio de la largeur initiale de la boîte (0.5 = +50% max).
-    max_expand_y_ratio: 0.3 # Expansion verticale max autorisée, en ratio de la hauteur initiale de la boîte (0.3 = +30% max).
-    padding: 2 # Marge (px) ajoutée autour de la boîte finale après ajustement.
-    min_blob_area: 10 # Aire min (px²) d'un blob pour être considéré pendant l'ajustement. Filtre le bruit
-    search_px: 10 # Distance de recherche (px) autour de la boîte
+    min_blob_area: 10 # Aire min (px²) d'un blob pour être considéré pendant l'ajustement. Filtre le bruit  # [CHAUD]
+    search_px: 10 # Distance de recherche (px) autour de la boîte  # [CHAUD]
   split: # Fractionnement des boîtes trop larges qui contiennent plusieurs pseudos accolés
-    min_valley_width: 6 # Largeur min (px) d'une vallée pour valider une coupe. Plus petit = coupe plus agressive.
-    max_valley_density: 0.05 # Densité max pixels blancs par colonne pour la considérer "vide" . 0.05 = ≤5% de blanc → vallée.
-    min_fragment_width: 3 # Largeur min (px) d'un fragment après découpe pour être conservé. Filtre les miettes.
+    min_valley_width: 6 # Largeur min (px) d'une vallée pour valider une coupe. Plus petit = coupe plus agressive.  # [CHAUD]
+    max_valley_density: 0.05 # Densité max pixels blancs par colonne pour la considérer "vide" . 0.05 = ≤5% de blanc → vallée.  # [CHAUD]
+    min_fragment_width: 3 # Largeur min (px) d'un fragment après découpe pour être conservé. Filtre les miettes.  # [CHAUD]
   refine: # re-segmente chaque boîte candidate en sous-groupes de composantes connexes (CC), vérifie qu'ils ressemblent vraiment à du texte.
-    min_blob_area: 10 # Aire min (px²) d'une composante connexe (lettre/tache) pour être retenue après dilatation ROI. < 10 = bruit, ignoré
-    min_text_fill: 0.08 # Score min de "remplissage texte" (variance normalisée des projections colonnes).
-    min_transition: 0.10 # Score min de transitions verticales (nb de passages blanc↔noir). Texte = nombreuses transitions. Filtre blocs uniformes.
-    min_proj_score: 0.10 # Score min combiné de projection (agrégat fill + transition). Seuil global de validation texte.
+    min_blob_area: 10 # Aire min (px²) d'une composante connexe (lettre/tache) pour être retenue après dilatation ROI. < 10 = bruit, ignoré  # [CHAUD]
+    min_text_fill: 0.08 # Score min de "remplissage texte" (variance normalisée des projections colonnes).  # [CHAUD]
+    min_transition: 0.10 # Score min de transitions verticales (nb de passages blanc↔noir). Texte = nombreuses transitions. Filtre blocs uniformes.  # [CHAUD]
+    min_proj_score: 0.10 # Score min combiné de projection (agrégat fill + transition). Seuil global de validation texte.  # [CHAUD]
     background: # Validation du fond derrière le texte
-      var_norm: 1100.0
-      coherent_delta: 30
-      min_bg_score: 0.10
-      hue_bin_size: 6
-      max_hue_bins: 8
-      min_hue_score: 0.65
+      var_norm: 1100.0 # [CHAUD]
+      coherent_delta: 30 # [CHAUD]
+      min_bg_score: 0.10 # [CHAUD]
+      hue_bin_size: 6 # [CHAUD]
+      max_hue_bins: 8 # [CHAUD]
+      min_hue_score: 0.65 # [CHAUD]
   geometry: # Filtre géométrique final sur les boxes mergées
-    min_area: 500 # Aire min (px²) de la box
-    max_area: 80000 # Aire max (px²).
-    min_width: 30 # Largeur min (px).
-    min_height: 10 # Hauteur min (px).
-    min_ratio: 1.45 # Ratio w/h min. Un pseudo est toujours plus large que haut.
-    max_ratio: 18.0 # Ratio w/h max.
-    min_fill: 0.15 # Ratio min de pixels non-nuls dans `masked` sur l'aire totale. Sous 15% → box quasi-vide (faux positif).
-    max_fill: 0.95 # Ratio max. Au-dessus → bloc plein uniforme (pas de structure texte)
+    min_area: 500 # Aire min (px²) de la box  # [CHAUD]
+    max_area: 80000 # Aire max (px²).  # [CHAUD]
+    min_width: 30 # Largeur min (px).  # [CHAUD]
+    min_height: 10 # Hauteur min (px).  # [CHAUD]
+    min_ratio: 1.45 # Ratio w/h min. Un pseudo est toujours plus large que haut.  # [CHAUD]
+    max_ratio: 18.0 # Ratio w/h max.  # [CHAUD]
+    min_fill: 0.15 # Ratio min de pixels non-nuls dans `masked` sur l'aire totale. Sous 15% → box quasi-vide (faux positif).  # [CHAUD]
+    max_fill: 0.95 # Ratio max. Au-dessus → bloc plein uniforme (pas de structure texte)  # [CHAUD]
   horizontal_bands: # Filtre anti-multi-lignes . Détecte les boxes contenant plusieurs bandes horizontales empilées.
-    min_fill: 0.15 # Ratio min de pixels blancs sur une ligne pour entrer dans une "bande". Hystérésis haute.
-    gap_fill: 0.08 # Hystérésis basse. Entre gap_fill et min_fill → on reste dans l'état courant (anti-bruit).
-    max_bands: 2 # Nb max de bandes tolérées.
+    min_fill: 0.15 # Ratio min de pixels blancs sur une ligne pour entrer dans une "bande". Hystérésis haute.  # [CHAUD]
+    gap_fill: 0.08 # Hystérésis basse. Entre gap_fill et min_fill → on reste dans l'état courant (anti-bruit).  # [CHAUD]
+    max_bands: 2 # Nb max de bandes tolérées.  # [CHAUD]
   horizontal_alignment: # Filtre d'alignement horizontal. Un pseudo a ses lettres alignées sur une baseline ~constante.
-    max_y_std_ratio: 0.20 # Écart-type max des centres de masse Y par colonne, normalisé par h. >0.20 → lettres dispersées verticalement.
-    min_cols: 3 # Nb min de colonnes "actives" requis pour appliquer le test. Sous ce seuil → box gardée par défaut (pas assez de signal).
-    min_col_fill: 0.15 # Ratio min de pixels blancs dans une colonne pour la considérer "active" (fournit un centre de masse Y fiable).
+    max_y_std_ratio: 0.20 # Écart-type max des centres de masse Y par colonne, normalisé par h. >0.20 → lettres dispersées verticalement.  # [CHAUD]
+    min_cols: 3 # Nb min de colonnes "actives" requis pour appliquer le test. Sous ce seuil → box gardée par défaut (pas assez de signal).  # [CHAUD]
+    min_col_fill: 0.15 # Ratio min de pixels blancs dans une colonne pour la considérer "active" (fournit un centre de masse Y fiable).  # [CHAUD]
   gradient: # Filtre anti-perspective. Rejette les boxes dont la densité décroît/croît monotonement (ombre, reflet, bord d'UI en biais).
-    n_zones: 4 # Nb de zones verticales pour découper la box en tranches d'égale largeur.
-    min_drop_ratio: 0.50
-    min_zone_width: 8 # Largeur min (px) d'une zone. Si w/n_zones < 8 → box trop étroite pour test fiable, gardée par défaut.
+    n_zones: 4 # Nb de zones verticales pour découper la box en tranches d'égale largeur.  # [CHAUD]
+    min_drop_ratio: 0.50 # [CHAUD]
+    min_zone_width: 8 # Largeur min (px) d'une zone. Si w/n_zones < 8 → box trop étroite pour test fiable, gardée par défaut.  # [CHAUD]
 
 # ═══════════════════════════════════════════════════════════════════
 #  TRACKING DES MASQUES
 # ═══════════════════════════════════════════════════════════════════
 tracker:
   lifecycle:
-    lost_after_s: 1.2 # TTL avant transition CONFIRMED/PENDING → LOST si aucun match (slow OU fast) reçu. Pilote last_seen_ts. Site unique : registry.py › tick_and_expire.
-    expire_after_lost_s: 1.5 # LOST → purge si LOST depuis N secondes
-    confirm_after: 1 # Nbr de frames matchées consécutives pour passer PENDING → CONFIRMED (mask.py › transition / registry.py › create)
+    lost_after_s: 1.2 # TTL avant transition CONFIRMED/PENDING → LOST si aucun match (slow OU fast) reçu. Pilote last_seen_ts. Site unique : registry.py › tick_and_expire.  # [CHAUD] nouveaux masques seulement
+    expire_after_lost_s: 1.5 # LOST → purge si LOST depuis N secondes  # [CHAUD] nouveaux masques seulement
+    confirm_after: 1 # Nbr de frames matchées consécutives pour passer PENDING → CONFIRMED (mask.py › transition / registry.py › create)  # [CHAUD] nouveaux masques seulement
   bank:
-    path: "logs/json/bank.jsonl"
-    push_every: 10 # Nombre de frames avant envoi a la bank
+    path: "logs/json/bank.jsonl" # [FROID]
+    push_every: 10 # Nombre de frames avant envoi a la bank  # [FROID]
 masks:
-  max_masks: 20 # Nombre maximum de masques simultanés dans le registry — (registry.py › add)
-  fast_max_drift_s: 0.5 # Duree max de drift de la detection fast (tracker.py › apply_fast_direct)
-  fast_lost_after_s: 1.2
-  hash_history_max: 5 # Taille max du buffer phash par mask — comparaison temporelle de stabilité (tracker.py › apply_detections)
-  hash_top_k: 3 # Nbr de phash récents (parmi hash_history_max) comparés pour le scoring — limite l'influence des vieilles entrées (hasher.py › best_hash_similarity)
+  max_masks: 20 # Nombre maximum de masques simultanés dans le registry — (registry.py › add)  # [CHAUD]
+  fast_max_drift_s: 0.5 # Duree max de drift de la detection fast (tracker.py › apply_fast_direct)  # [CHAUD]
+  fast_lost_after_s: 1.2 # [CHAUD]
+  hash_history_max: 5 # Taille max du buffer phash par mask — comparaison temporelle de stabilité (tracker.py › apply_detections)  # [CHAUD] nouveaux masques seulement
+  hash_top_k: 3 # Nbr de phash récents (parmi hash_history_max) comparés pour le scoring — limite l'influence des vieilles entrées (hasher.py › best_hash_similarity)  # [CHAUD]
   associator:
-    weights_source_slow: [0.5, 0.5] # (w_iou, w_hash) pour détection source="slow" — équilibré
-    weights_source_fast: [0.8, 0.2] # (w_iou, w_hash) pour détection source="fast" — IoU dominant
-    match_score_min_slow: 0.25 # Score minimum (IoU+hash pondéré) pour valider un match d'une détection slow — strict, source fiable (associator.py › associate)
-    match_score_min_fast: 0.30 # Score minimum pour une détection fast — plus permissif, on tolère un IoU moyen pour préserver la continuité du suivi
-    source_confidence_slow: 1.0 # Confiance a priori d'une détection slow (consommée par associator pour pondérer le coût final)
-    source_confidence_fast: 0.7 # Confiance a priori d'une détection fast — inférieure (template tracking sujet au drift)
-    geo_gate_base_radius_px: 150.0 # Rayon de base (px) du gating géométrique mask↔det — distance centre-à-centre max si vitesse nulle
-    geo_gate_velocity_k: 3 # Facteur multiplicatif appliqué à |v|·dt pour élargir le gate selon la vitesse du mask
-    geo_gate_dt_ref: 0.20 # dt de référence (s) pour calculer la composante vitesse du gate — borne le rayon prédictif
-    continuity_bonus_max: 0.10 # +10% max sur total (modeste, préserve ranking brut)
-    continuity_tau_s: 0.5 # à dt=0.5s, bonus tombe à 37% du max
+    weights_source_slow: [0.5, 0.5] # (w_iou, w_hash) pour détection source="slow" — équilibré  # [CHAUD]
+    weights_source_fast: [0.8, 0.2] # (w_iou, w_hash) pour détection source="fast" — IoU dominant  # [CHAUD]
+    match_score_min_slow: 0.25 # Score minimum (IoU+hash pondéré) pour valider un match d'une détection slow — strict, source fiable (associator.py › associate)  # [CHAUD]
+    match_score_min_fast: 0.30 # Score minimum pour une détection fast — plus permissif, on tolère un IoU moyen pour préserver la continuité du suivi  # [CHAUD]
+    source_confidence_slow: 1.0 # Confiance a priori d'une détection slow (consommée par associator pour pondérer le coût final)  # [CHAUD]
+    source_confidence_fast: 0.7 # Confiance a priori d'une détection fast — inférieure (template tracking sujet au drift)  # [CHAUD]
+    geo_gate_base_radius_px: 150.0 # Rayon de base (px) du gating géométrique mask↔det — distance centre-à-centre max si vitesse nulle  # [CHAUD]
+    geo_gate_velocity_k: 3 # Facteur multiplicatif appliqué à |v|·dt pour élargir le gate selon la vitesse du mask  # [CHAUD]
+    geo_gate_dt_ref: 0.20 # dt de référence (s) pour calculer la composante vitesse du gate — borne le rayon prédictif  # [CHAUD]
+    continuity_bonus_max: 0.10 # +10% max sur total (modeste, préserve ranking brut)  # [CHAUD]
+    continuity_tau_s: 0.5 # à dt=0.5s, bonus tombe à 37% du max  # [CHAUD]
   motion:
-    smooth_alpha: 1.0 # Facteur EMA pour le lissage position/taille lors d'un match (0.0 = pas de mouvement, 1.0 = snap instantané)
-    dead_zone_min_px: 1.0 # Plancher en px du seuil anti-jitter — empêche un seuil sous-pixel sur très petits masks (motion.py › apply_detection)
-    dead_zone_rel: 0.02 # Seuil anti-jitter relatif à min(w,h) du mask — déplacement < 3% de la taille = ignoré
-    velocity_dead_zone: 10.0 # Vitesse minimale (px/s) en x/y/w/h pour activer la prédiction de vélocité — en dessous, vx/vy/vw/vh restent à 0
-    dt_slow_max: 0.5 # Garde anti-bruit vélocité .si écart entre 2 slow consécutives dépasse. Δ/dt est jugé peu fiable ,vélocité reset à 0 (le mask reste vivant, pas de transition d'état). motion.py › apply_detection.
-    teleport_thresh: 1700.0 # Distance (pixels) au-delà de laquelle un déplacement est considéré comme un téléport — reset de la vélocité
-    vx_max: 4000.0 # Vitesse max (px/s) en x — au-delà, la vélocité est clampée
-    vy_max: 2000.0 # Vitesse max (px/s) en y — au-delà, la vélocité est clampée
-    vw_max: 1000.0 # Vitesse max (px/s) en largeur — au-delà, la vélocité est clampée
-    vh_max: 500.0 # Vitesse max (px/s) en hauteur — au-delà, la vélocité est clampée
-    dt_cap: 0.35 # Durée max (s) utilisée pour la prédiction inertielle — évite les sauts sur longue absence
-    damping_rate: 2.0 # Taux d'amortissement : damping = 1 - dt * rate → vélocité s'annule en ~0.5s
-    min_mask_size: 10.0 # Taille min (px) prédite pour w/h — évite un mask dégénéré
+    smooth_alpha: 1.0 # Facteur EMA pour le lissage position/taille lors d'un match (0.0 = pas de mouvement, 1.0 = snap instantané)  # [CHAUD]
+    dead_zone_min_px: 1.0 # Plancher en px du seuil anti-jitter — empêche un seuil sous-pixel sur très petits masks (motion.py › apply_detection)  # [CHAUD]
+    dead_zone_rel: 0.02 # Seuil anti-jitter relatif à min(w,h) du mask — déplacement < 3% de la taille = ignoré  # [CHAUD]
+    velocity_dead_zone: 10.0 # Vitesse minimale (px/s) en x/y/w/h pour activer la prédiction de vélocité — en dessous, vx/vy/vw/vh restent à 0  # [CHAUD]
+    dt_slow_max: 0.5 # Garde anti-bruit vélocité .si écart entre 2 slow consécutives dépasse. Δ/dt est jugé peu fiable ,vélocité reset à 0 (le mask reste vivant, pas de transition d'état). motion.py › apply_detection.  # [CHAUD]
+    teleport_thresh: 1700.0 # Distance (pixels) au-delà de laquelle un déplacement est considéré comme un téléport — reset de la vélocité  # [CHAUD]
+    vx_max: 4000.0 # Vitesse max (px/s) en x — au-delà, la vélocité est clampée  # [CHAUD]
+    vy_max: 2000.0 # Vitesse max (px/s) en y — au-delà, la vélocité est clampée  # [CHAUD]
+    vw_max: 1000.0 # Vitesse max (px/s) en largeur — au-delà, la vélocité est clampée  # [CHAUD]
+    vh_max: 500.0 # Vitesse max (px/s) en hauteur — au-delà, la vélocité est clampée  # [CHAUD]
+    dt_cap: 0.35 # Durée max (s) utilisée pour la prédiction inertielle — évite les sauts sur longue absence  # [CHAUD]
+    damping_rate: 2.0 # Taux d'amortissement : damping = 1 - dt * rate → vélocité s'annule en ~0.5s  # [CHAUD]
+    min_mask_size: 10.0 # Taille min (px) prédite pour w/h — évite un mask dégénéré  # [CHAUD]
   adaptive_margin: # Marge dynamique (px) appliquée autour du candidate_rect lors du NCC.margin = clamp(base + speed*dt*factor, min, max). cf. fast_track_thread._adaptive_margin
-    base: 10 # Marge initiale quand speed*dt = 0. Doit satisfaire am_min ≤ am_base ≤ am_max.
-    factor: 1.5 #  Coefficient sur (speed*dt) en px. Doit être ≥ 0.
-    min: 10 # Volontairement == base : . Conservé comme garde-fou structurel (filet contre une régression future de la formule).
-    max: 80 # Plafond effectif. Élément actif du clamp en régime de tracking rapide.
+    base: 10 # Marge initiale quand speed*dt = 0. Doit satisfaire am_min ≤ am_base ≤ am_max.  # [CHAUD]
+    factor: 1.5 #  Coefficient sur (speed*dt) en px. Doit être ≥ 0.  # [CHAUD]
+    min: 10 # Volontairement == base : . Conservé comme garde-fou structurel (filet contre une régression future de la formule).  # [CHAUD]
+    max: 80 # Plafond effectif. Élément actif du clamp en régime de tracking rapide.  # [CHAUD]
 
 # ═══════════════════════════════════════════════════════════════════
 #  RENDU / FLOUTAGE
 # ═══════════════════════════════════════════════════════════════════
 blur:
-  mode: "pixelate" # pixelate | box | fill | gaussian
-  pixel_size: 15 # [pixelate] taille d'un bloc pixel (px)
-  kernel_size: 25 # [box|gaussian] taille du noyau (forcé impair)
-  fill_color: [255, 0, 255] # [fill] couleur BGR (ici magenta, debug)
+  mode: "pixelate" # pixelate | box | fill | gaussian  # [CHAUD]
+  pixel_size: 15 # [pixelate] taille d'un bloc pixel (px)  # [CHAUD]
+  kernel_size: 25 # [box|gaussian] taille du noyau (forcé impair)  # [CHAUD]
+  fill_color: [255, 0, 255] # [fill] couleur BGR (ici magenta, debug)  # [CHAUD]
   # ── Pipeline ROI ──
-  margin: 0 # marge ajoutée autour du masque (px, négatif = rétrécit)
-  snap_grid: 8 # alignement des coords sur grille (px, 1 = désactivé)
-  min_roi_area: 100 # ROI plus petite que N px² → ignorée
-  merge_rects: true # fusionne les ROIs proches en un seul rectangle
-  merge_gap: 20 # distance max (px) entre 2 ROIs pour fusion
+  margin: 0 # marge ajoutée autour du masque (px, négatif = rétrécit)  # [CHAUD]
+  snap_grid: 8 # alignement des coords sur grille (px, 1 = désactivé)  # [CHAUD]
+  min_roi_area: 100 # ROI plus petite que N px² → ignorée  # [CHAUD]
+  merge_rects: true # fusionne les ROIs proches en un seul rectangle  # [CHAUD]
+  merge_gap: 20 # distance max (px) entre 2 ROIs pour fusion  # [CHAUD]
 
 # ═══════════════════════════════════════════════════════════════════
 #  DEBUG
 # ═══════════════════════════════════════════════════════════════════
 debug:
-  log_level: "INFO" # DEBUG | INFO | WARNING | ERROR | CRITICAL # niveau logging Python
+  log_level: "INFO" # DEBUG | INFO | WARNING | ERROR | CRITICAL # niveau logging Python  # [FROID]
   overlay:
-    enabled: false
-    verbosity: 2 # 0=legacy | 1=uid+state | 2=+signature/compteurs
-    color_by_uid: false # false → couleur par état (legacy)
+    enabled: false # [CHAUD]
+    verbosity: 2 # 0=legacy | 1=uid+state | 2=+signature/compteurs  # [CHAUD]
+    color_by_uid: false # false → couleur par état (legacy)  # [CHAUD]
     colors:
-      rouge: [255, 0, 0]
-      orange: [255, 165, 0]
-      jaune: [255, 255, 0]
-      vert: [0, 255, 0]
-      cyan: [0, 200, 255]
-      bleu: [0, 0, 255]
-      magenta: [255, 0, 255]
-      gris: [222, 222, 222]
-      noir: [0, 0, 0]
+      rouge: [255, 0, 0] # [CHAUD]
+      orange: [255, 165, 0] # [CHAUD]
+      jaune: [255, 255, 0] # [CHAUD]
+      vert: [0, 255, 0] # [CHAUD]
+      cyan: [0, 200, 255] # [CHAUD]
+      bleu: [0, 0, 255] # [CHAUD]
+      magenta: [255, 0, 255] # [CHAUD]
+      gris: [222, 222, 222] # [CHAUD]
+      noir: [0, 0, 0] # [CHAUD]
   bench:
-    enabled: true # Active BenchRegistry + démarre les writers si writer.enabled=true
-    history_window_s: 60 # Fenêtre glissante conservée en mémoire
+    enabled: true # Active BenchRegistry + démarre les writers si writer.enabled=true  # [FROID]
+    history_window_s: 60 # Fenêtre glissante conservée en mémoire  # [FROID]
     # ── Writers JSONL ────────────────────────────────────────────
     writer:
-      enabled: true # Maître : false = aucun writer démarré, quelles que soient les clés fille
-      queue_maxsize: 10000 # Taille max de la queue bornée partagée entre writers. Au-delà : ligne droppée + bench.count("bench_writer_dropped") incrémenté
-      shutdown_timeout_s: 2.0 # Délai max (s) accordé à chaque writer pour vider sa queue à l'arrêt
-      max_chars: 3000000 # null = illimité (pas de rotation). Sinon : rotation par fichier au-delà de N caractères écrits (\n inclus)
-      session_id_format:
+      enabled: true # Maître : false = aucun writer démarré, quelles que soient les clés fille  # [FROID]
+      queue_maxsize: 10000 # Taille max de la queue bornée partagée entre writers. Au-delà : ligne droppée + bench.count("bench_writer_dropped") incrémenté  # [FROID]
+      shutdown_timeout_s: 2.0 # Délai max (s) accordé à chaque writer pour vider sa queue à l'arrêt  # [FROID]
+      max_chars: 3000000 # null = illimité (pas de rotation). Sinon : rotation par fichier au-delà de N caractères écrits (\n inclus)  # [FROID]
+      session_id_format: # [FROID]
         "%Y%m%d_%H%M%S"
         # Strftime inséré dans le nom de fichier avant l'extension
         # ex: bench_agg_20240101_120000.jsonl
 
     # ── Canal agrégé (snapshot_all, 1 ligne / interval_s) ────────
     agg:
-      enabled: true
-      path: "logs/json/bench_agg.jsonl" # session_id inséré avant ext
-      interval_s: 1.0 # Période entre deux snapshots agrégés (s)
+      enabled: true # [FROID]
+      path: "logs/json/bench_agg.jsonl" # session_id inséré avant ext  # [FROID]
+      interval_s: 1.0 # Période entre deux snapshots agrégés (s)  # [FROID]
 
     # ── Canal par frame (snapshot_frame, 1 ligne / frame capturée)
     frame:
-      enabled: true # Désactivé par défaut — volume élevé (≈ capture_fps lignes/s)
-      path: "logs/json/bench_frame.jsonl"
+      enabled: true # Désactivé par défaut — volume élevé (≈ capture_fps lignes/s)  # [FROID]
+      path: "logs/json/bench_frame.jsonl" # [FROID]
 
     # ── Canal FastTrackThread (snapshot_fast, 1 ligne / interval_s)
     fast:
-      enabled: true
-      path: "logs/json/bench_fast.jsonl"
-      interval_s: 1.0 # Période entre deux snapshots fast (s)
+      enabled: true # [FROID]
+      path: "logs/json/bench_fast.jsonl" # [FROID]
+      interval_s: 1.0 # Période entre deux snapshots fast (s)  # [FROID]
 
     # ── Canal LifeCycle (snapshot_events, 1 ligne / events capturée)
     events:
-      enabled: true
-      path: "logs/json/bench_events.jsonl"
+      enabled: true # [FROID]
+      path: "logs/json/bench_events.jsonl" # [FROID]
 
     # ── Canal Detections
     detections:
-      enabled: true
-      path: logs/json/bench_detections.jsonl
+      enabled: true # [FROID]
+      path: logs/json/bench_detections.jsonl # [FROID]
 
     frame_dumper:
-      enabled: false
-      path: "logs/frames"
-      jpeg_quality: 75 # configurable
-      tail_frames: 2 # 0 (couvertes) | 2 (étendu)
-      ring_size: 240 # Stratégie B : survie_tracker_max + tail + marge
-      queue_maxsize: 256 # DROP au-delà (put_nowait + except Full)
+      enabled: false # [FROID]
+      path: "logs/frames" # [FROID]
+      jpeg_quality: 75 # configurable  # [FROID]
+      tail_frames: 2 # 0 (couvertes) | 2 (étendu)  # [FROID]
+      ring_size: 240 # Stratégie B : survie_tracker_max + tail + marge  # [FROID]
+      queue_maxsize: 256 # DROP au-delà (put_nowait + except Full)  # [FROID]
 
     # ── Analyse comparative (bench_compare.py) ───────────────────
     compare:
       buckets:
-        cold_target_s: 3.0 # Cible théorique fin de phase cold (s)
-        hot_duration_s: 5.0 # Durée nominale d'un bucket hot_i (s)
-        max_cold_drift_s: 3.0 # Seuil warning si cold_end_real dépasse cold_target_s de plus de N s
-        boundary_guard_s: 0.5 # Demi-largeur fenêtre recherche pivot hot_i (s)
-        min_gap_s: 0.1 # Écart minimal entre un événement et la frontière pour être pivot valide (s)
-        epsilon_s: 0.001 # ε de sécurité synchro wait-for-all (s)
+        cold_target_s: 3.0 # Cible théorique fin de phase cold (s)  # [FROID]
+        hot_duration_s: 5.0 # Durée nominale d'un bucket hot_i (s)  # [FROID]
+        max_cold_drift_s: 3.0 # Seuil warning si cold_end_real dépasse cold_target_s de plus de N s  # [FROID]
+        boundary_guard_s: 0.5 # Demi-largeur fenêtre recherche pivot hot_i (s)  # [FROID]
+        min_gap_s: 0.1 # Écart minimal entre un événement et la frontière pour être pivot valide (s)  # [FROID]
+        epsilon_s: 0.001 # ε de sécurité synchro wait-for-all (s)  # [FROID]
       # ── Stats forme de distribution (S5a) ──────────────────────
       shape:
-        skewness_min_samples: 50 # Seuil min échantillons pour calculer skewness (D2)
-        kurtosis_min_samples: 100 # Seuil min échantillons pour calculer kurtosis excess (D3)
+        skewness_min_samples: 50 # Seuil min échantillons pour calculer skewness (D2)  # [FROID]
+        kurtosis_min_samples: 100 # Seuil min échantillons pour calculer kurtosis excess (D3)  # [FROID]
       # ── Détection anomalies (S5b) ──────────────────────────────
       anomalies:
-        spike_min_samples: 20 # Seuil min échantillons pour détection spikes via MAD
-        spike_mad_factor: 3.5 # Multiplicateur MAD : |v - median| > factor * MAD ⇒ spike
-        drift_min_samples: 30 # Seuil min échantillons pour régression OLS (drift)
+        spike_min_samples: 20 # Seuil min échantillons pour détection spikes via MAD  # [FROID]
+        spike_mad_factor: 3.5 # Multiplicateur MAD : |v - median| > factor * MAD ⇒ spike  # [FROID]
+        drift_min_samples: 30 # Seuil min échantillons pour régression OLS (drift)  # [FROID]
       # ── Frame budget (S6a) ─────────────────────────────────────
       frame_budget:
-        enabled: true # Active le calcul de la décomposition temporelle main_loop_ms
-        min_presence_rate: 0.5 # Taux min de présence d'un groupe dans le bucket (rows_with_group / rows_total) ; sous seuil ⇒ flag low_presence
-        unaccounted_warn_pct: 15.0 # Seuil warning si unaccounted_pct dépasse cette valeur (%)
+        enabled: true # Active le calcul de la décomposition temporelle main_loop_ms  # [FROID]
+        min_presence_rate: 0.5 # Taux min de présence d'un groupe dans le bucket (rows_with_group / rows_total) ; sous seuil ⇒ flag low_presence  # [FROID]
+        unaccounted_warn_pct: 15.0 # Seuil warning si unaccounted_pct dépasse cette valeur (%)  # [FROID]
       correlations:
-        enabled: true # active le calcul des corrélations Spearman par bucket
-        min_abs_rho: 0.5 # seuil |rho| minimal pour reporter une paire (doit être <= strength.moderate)
-        max_pairs_per_bucket: 50 # nombre max de paires reportées par bucket (tri |rho| décroissant)
-        probe_aggregation: sum # mode d'agrégation intra-frame des probes : sum | mean | max
-        blacklist_patterns: # patterns glob de sondes exclues (fnmatch)
+        enabled: true # active le calcul des corrélations Spearman par bucket  # [FROID]
+        min_abs_rho: 0.5 # seuil |rho| minimal pour reporter une paire (doit être <= strength.moderate)  # [FROID]
+        max_pairs_per_bucket: 50 # nombre max de paires reportées par bucket (tri |rho| décroissant)  # [FROID]
+        probe_aggregation: sum # mode d'agrégation intra-frame des probes : sum | mean | max  # [FROID]
+        blacklist_patterns: # patterns glob de sondes exclues (fnmatch)  # [FROID]
           - "bench_*"
-        blacklist_exact: # noms exacts de sondes exclues
+        blacklist_exact: # noms exacts de sondes exclues  # [FROID]
           - "main_frame_id"
           - "main_loop_ms"
         strength: # seuils d'étiquetage (doivent être strictement croissants dans ]0, 1])
-          moderate: 0.5
-          strong: 0.7
-          very_strong: 0.9
+          moderate: 0.5 # [FROID]
+          strong: 0.7 # [FROID]
+          very_strong: 0.9 # [FROID]

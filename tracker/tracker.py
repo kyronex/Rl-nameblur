@@ -104,6 +104,8 @@ class Tracker:
                 mask.scores = det.scores
                 mask.signature = det.signature
                 bench.emit_lifecycle(LifecycleEvent.CREATED, mask, reason=None)
+                if mask.state == MaskState.CONFIRMED:
+                    bench.emit_lifecycle(LifecycleEvent.CONFIRMED, mask, reason=None)
                 created_uids.add(mask.uid)
             return matched_uids, created_uids
 

@@ -1,11 +1,8 @@
 # detection/mask.py
 import cv2
 import numpy as np
-import logging
 from config import cfg
-from detection.tools import write_circles , write_rects , get_color
 
-log = logging.getLogger("detection.mask")
 _kernel_v = cv2.getStructuringElement(cv2.MORPH_RECT, (1, 5))
 
 def saturation_variance_mask(frame, scale, kernel_size=(24, 11), threshold1=10000, threshold2=28500):
@@ -46,6 +43,8 @@ def saturation_variance_mask(frame, scale, kernel_size=(24, 11), threshold1=1000
     cv2.sqrBoxFilter(hsv_s, cv2.CV_32F, ks, normalize=True, dst=buf)
     cv2.subtract(buf, mean_s * mean_s, dst=buf)  # buf = var_s
     # Threshold combiné — évite array bool intermédiaire
+    threshold1 = max(float(cfg.get("detect.mask.saturation_variance_threshold", threshold1)), 0.0)  # [BORNE] variance >= 0
+    threshold2 = max(float(cfg.get("detect.mask.total_variance_threshold", threshold2)), 0.0)  # [BORNE] variance >= 0
     t1 = threshold1 / 4
     t2 = threshold2 / 4
     mask1 = cv2.compare(buf, t1, cv2.CMP_GT)
@@ -57,7 +56,8 @@ def saturation_variance_mask(frame, scale, kernel_size=(24, 11), threshold1=1000
     return mask1
 
 def compute_white_mask(gray, kernels, letter_connect_iter):
-    _, mask_white = cv2.threshold(gray, 210, 255, cv2.THRESH_BINARY)
+    gray_threshold = max(0.0, min(float(cfg.get("detect.mask.white_gray_threshold", 210)), 255.0))  # [BORNE] gris 0..255
+    _, mask_white = cv2.threshold(gray, gray_threshold, 255, cv2.THRESH_BINARY)
     white_dilated = cv2.dilate(mask_white, kernels["letter_connect"], iterations=letter_connect_iter)
     white_horiz = cv2.morphologyEx(white_dilated, cv2.MORPH_OPEN, kernels["noise_filter"])
     white_clean = cv2.erode(white_horiz, kernels["line_split"], iterations=1)
@@ -67,7 +67,8 @@ def compute_sobel_interior_unified(gray, combined, kernels):
     """Une seule branche qui capture ce que v1 OR v2 capturait."""
     sobel_abs = cv2.Sobel(gray, cv2.CV_8U, 1, 0, ksize=3)
     cv2.bitwise_and(sobel_abs, combined, dst=sobel_abs)
-    cv2.threshold(sobel_abs, 40, 255, cv2.THRESH_BINARY, dst=sobel_abs)  # in-place
+    sobel_threshold = max(0.0, min(float(cfg.get("detect.mask.sobel_threshold", 40)), 255.0))  # [BORNE] Sobel 0..255
+    cv2.threshold(sobel_abs, sobel_threshold, 255, cv2.THRESH_BINARY, dst=sobel_abs)  # in-place
     cv2.erode(sobel_abs, kernels["sobel_erode"], iterations=1, dst=sobel_abs)
     return sobel_abs
 

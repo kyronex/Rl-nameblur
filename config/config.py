@@ -96,6 +96,7 @@ class Config:
         with self._reload_lock:
             return dict(self._data.get(name, {}))
 
+    @property
     def version(self) -> int:
         """
         Compteur incrémenté à chaque hot-reload réussi.

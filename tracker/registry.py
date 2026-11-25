@@ -47,6 +47,10 @@ class MaskRegistry:
             uid = self._next_uid
             self._next_uid += 1
             _frame_ts = detected_frame_ts if detected_frame_ts is not None else ts
+            # Un changement de confirm_after ne s'applique pas aux masques existants.
+            initial_state = (
+                MaskState.CONFIRMED if self.cfg.confirm_after <= 1 else MaskState.PENDING
+            )
             mask = Mask(
                 uid=uid,
                 rect=rect,
@@ -57,7 +61,7 @@ class MaskRegistry:
                 confirm_after=self.cfg.confirm_after,
                 lost_after_s=(self.cfg.fast_lost_after_s if source == "fast" else self.cfg.lost_after_s),
                 hash_history_max=self.cfg.hash_history_max,
-                state=MaskState.PENDING,
+                state=initial_state,
                 frames_matched=1,
                 last_seen_ts=_frame_ts,
                 last_seen_frame_ts=_frame_ts,
