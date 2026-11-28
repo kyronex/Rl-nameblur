@@ -10,6 +10,7 @@ class DetectThread:
     """Slow detect — full frame, scale lent."""
     def __init__(self):
         self._latest_frame = None
+        self._latest_frame_id = 0
         self._latest_frame_ts = 0.0
         self._latest_zones = []
         self._latest_zones_ts = 0.0
@@ -32,11 +33,12 @@ class DetectThread:
             self._thread.join(timeout=1.0)
         log.info("[DetectThread/Slow] Arrêté")
 
-    def give_frame(self, frame, ts):
+    def give_frame(self, frame_id, frame_ts, frame):
         with self._frame_lock:
+            self._latest_frame_id = frame_id
             self._latest_frame = frame
             #self._latest_frame = frame.copy()
-            self._latest_frame_ts = ts
+            self._latest_frame_ts = frame_ts
 
     def get_result(self):
         with self._zones_lock:

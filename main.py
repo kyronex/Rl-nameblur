@@ -23,6 +23,7 @@ from capture.config   import CaptureConfig
 from capture.selector import SourceSelector
 from capture.base     import CaptureSourceNotFound
 from threads                 import CaptureThread, DetectThread, FastTrackThread, SendThread
+from threads.capture_thread import FrameWaitStatus
 
 from core.mask_manager       import draw_debug, pad_rect
 from core.blur               import apply_blur
@@ -104,34 +105,43 @@ with pyvirtualcam.Camera(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, fps=VCAM_FPS)
         last_fast_version     = 0
         last_frame_id         = 0
         fps_timer             = time.perf_counter()
+        fps_frame_count       = 0
+        loop_count            = 0
+        timeout_count         = 0
         last_detected_frame_ts = 0.0
 
         while True:
+            # ── 1. Attente d'une nouvelle frame (triplet atomique) ──
+            with bench.timer("main_capture_wait_ms"):
+                wait_status, frame_id, frame_ts, frame = capturer.wait_for_frame(
+                    last_frame_id, capture_cfg.capture_gap_s
+                )
+            loop_count += 1
+            if wait_status is FrameWaitStatus.STOPPED:
+                break
+            if wait_status is FrameWaitStatus.TIMEOUT:
+                timeout_count += 1
+                if timeout_count == 1 or timeout_count % 4 == 0:
+                    log.warning("[Capture] Gel de capture (timeouts=%d)", timeout_count)
+                continue
+
+            fps_frame_count += 1
             tracker.maybe_reload()
             if fast_tracker is not None:
                 fast_tracker.maybe_reload()
             now = time.perf_counter()
 
-            # ── 1. Capture (NON BLOQUANT) ──
-            with bench.timer("main_capture_wait_ms"):
-                frame, frame_ts = capturer.get_frame()
-            if frame is None:
-                time.sleep(0.001)
-                continue
-
             with bench.timer("main_loop_ms"):
                 # ── 2. Nouvelle frame → distribuer aux threads ──
                 with bench.timer("main_distribute_ms"):
-                    frame_id = capturer.get_frame_id()
                     bench.gauge("main_frame_id", frame_id)
-                    if frame_id > last_frame_id:
-                        last_frame_id = frame_id
-                        detector.give_frame(frame, frame_ts)
-                        if fast_enabled :
-                            snapshot = [m for m in tracker.all_masks() if m.state == MaskState.CONFIRMED or m.state == MaskState.PENDING]
-                            if snapshot:
-                                views = [m.to_fast_view() for m in snapshot]
-                                fast_tracker.give_frame_and_views(frame, views, frame_ts, frame_id)
+                    last_frame_id = frame_id
+                    detector.give_frame(frame_id, frame_ts, frame)
+                    if fast_enabled :
+                        snapshot = [m for m in tracker.all_masks() if m.state == MaskState.CONFIRMED or m.state == MaskState.PENDING]
+                        if snapshot:
+                            views = [m.to_fast_view() for m in snapshot]
+                            fast_tracker.give_frame_and_views(frame, views, frame_ts, frame_id)
                 updated_uids = set()
                 # ── 3. Slow detect ──
                 with bench.timer("main_slow_poll_ms"):
@@ -193,7 +203,7 @@ with pyvirtualcam.Camera(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, fps=VCAM_FPS)
                     np.copyto(buf, frame)
 
                 with bench.timer("main_blur_ms"):
-                    apply_blur(buf, blur_zones)
+                    apply_blur(frame, buf, blur_zones)
                     if debug_draw:
                         draw_debug(buf, confirmed_masks)
 
@@ -214,7 +224,8 @@ with pyvirtualcam.Camera(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, fps=VCAM_FPS)
                 # ── 8. FPS print toutes les 2s ──
                 elapsed = time.perf_counter() - fps_timer
                 if elapsed >= 2.0:
-                    fps  = bench.rate("main_frames_total", window_s=elapsed)
+                    fps = fps_frame_count / elapsed
+                    loop_hz = loop_count / elapsed
                     mode     = "DEBUG" if debug_draw else "PROD"
                     fast_tag = "+FAST" if fast_enabled else ""
 
@@ -233,13 +244,15 @@ with pyvirtualcam.Camera(width=SCREEN_WIDTH, height=SCREEN_HEIGHT, fps=VCAM_FPS)
                     ts_str = datetime.now().strftime("%H:%M:%S")
 
                     log.info(
-                        f"[{ts_str}] ⚡ {fps:.1f} FPS | fid={frame_id} |"
+                        f"[{ts_str}] ⚡ {fps:.1f} FPS | loop_hz={loop_hz:.1f} | fid={frame_id} |"
                         f"masks C={n_confirmed} P={n_pending} L={n_lost} | "
                         f"{motion_tag} | "
                         f"{mode} {fast_tag}"
                     )
 
                     fps_timer = time.perf_counter()
+                    fps_frame_count = 0
+                    loop_count = 0
 
     except KeyboardInterrupt:
         log.info("\n🛑 Arrêt propre")

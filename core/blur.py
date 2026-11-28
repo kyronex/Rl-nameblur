@@ -1,30 +1,35 @@
 # core/blur.py
+import logging
 import cv2
+import numpy as np
 from config import cfg
+
+log = logging.getLogger("core.blur")
 
 # ─────────────────────────────────────────
 # PIXELISATION
 # ─────────────────────────────────────────
 
-def _pixelate_full(frame, pixel_size):
-    """
-    Pixelate toute l'image en 2 resize seulement:
-    - downscale (bilinear)
-    - upscale (nearest) dans tout l'image
-    """
-    h, w = frame.shape[:2]
-    if h < 2 or w < 2:
-        return frame
-    # évite division par 0 / tailles absurdes
+def _pixelate_roi_copy(src, dst, x1, y1, x2, y2, pixel_size):
+    """Pixelate une zone alignée sur la grille globale, de src vers dst."""
+    h, w = src.shape[:2]
     pixel_size = max(2, int(pixel_size))
-    small_w = max(1, w // pixel_size)
-    small_h = max(1, h // pixel_size)
-    small = cv2.resize(frame, (small_w, small_h), interpolation=cv2.INTER_LINEAR)
-    return cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+    ax1 = max(0, (x1 // pixel_size) * pixel_size)
+    ay1 = max(0, (y1 // pixel_size) * pixel_size)
+    ax2 = min(w, ((x2 + pixel_size - 1) // pixel_size) * pixel_size)
+    ay2 = min(h, ((y2 + pixel_size - 1) // pixel_size) * pixel_size)
+    if ax2 <= ax1 or ay2 <= ay1:
+        return
 
-def _pixelate_roi_copy(dst_frame, x1, y1, x2, y2, pixelated_full):
-    """Copie uniquement les zones concernées depuis une image pixelatée globale."""
-    dst_frame[y1:y2, x1:x2] = pixelated_full[y1:y2, x1:x2]
+    src_roi = src[ay1:ay2, ax1:ax2]
+    if src_roi.size == 0:
+        return
+    small_w = max(1, (src_roi.shape[1] + pixel_size - 1) // pixel_size)
+    small_h = max(1, (src_roi.shape[0] + pixel_size - 1) // pixel_size)
+    small = cv2.resize(src_roi, (small_w, small_h), interpolation=cv2.INTER_LINEAR)
+    dst_roi = dst[ay1:ay2, ax1:ax2]
+    cv2.resize(small, (dst_roi.shape[1], dst_roi.shape[0]),
+               dst=dst_roi, interpolation=cv2.INTER_NEAREST)
 
 # ─────────────────────────────────────────
 # SNAP / MERGE RECTANGLES
@@ -93,11 +98,22 @@ def _rects_merge_adjacent(rects, gap=20):
 # FONCTION PRINCIPALE
 # ─────────────────────────────────────────
 
-def apply_blur(frame, plates):
+def apply_blur(src, dst, rects):
+    """Floute les rectangles en lisant uniquement src et en écrivant uniquement dst.
+
+    Le drapeau NumPy writeable=False posé à la capture est la protection principale
+    de l'immuabilité. La garde dst/src est une assertion défensive journalisée;
+    le contrat reste la lecture depuis src et l'écriture dans dst.
+
+    rects : liste de (x, y, w, h).
     """
-    plates: liste de (x, y, w, h)
-    """
-    if not plates:
+    if not dst.flags.writeable:
+        log.error("apply_blur ignoré : dst n'est pas modifiable")
+        return
+    if np.may_share_memory(dst, src):
+        log.error("apply_blur ignoré : src et dst peuvent partager leur mémoire")
+        return
+    if not rects:
         return
     blur_mode     = cfg.get("blur.mode",       "pixelate")
     pixel_size    = cfg.get("blur.pixel_size",  15)
@@ -109,10 +125,11 @@ def apply_blur(frame, plates):
     min_roi_area  = cfg.get("blur.min_roi_area", 80)     # ignore les micro-ROIs
     enable_merge  = cfg.get("blur.merge_rects", True)
 
-    h_frame, w_frame = frame.shape[:2]
+    h_frame, w_frame = src.shape[:2]
     # 1) préparation rectangles + marge + snap + clamp
+    input_rects = rects
     rects = []
-    for (x, y, w, h) in plates:
+    for (x, y, w, h) in input_rects:
         if margin:
             x -= margin
             y -= margin
@@ -139,27 +156,27 @@ def apply_blur(frame, plates):
         return
     # 3) application blur
     if blur_mode == "pixelate":
-        # NEW: pixelate global (2 resize) puis copy seulement sur les zones
-        pixelated_full = _pixelate_full(frame, pixel_size)
         for (x1, y1, w, h) in rects:
             x2 = x1 + w
             y2 = y1 + h
-            _pixelate_roi_copy(frame, x1, y1, x2, y2, pixelated_full)
+            _pixelate_roi_copy(src, dst, x1, y1, x2, y2, pixel_size)
     elif blur_mode == "box":
         ksize = (kernel_size   | 1)  # impair
         # still ROI-based (box blur n'a pas un "full" aussi simple sans coût)
         for (x1, y1, w, h) in rects:
-            roi = frame[y1:y1+h, x1:x1+w]
-            if roi.size:
-                cv2.blur(roi, (ksize, ksize), dst=roi)
+            src_roi = src[y1:y1+h, x1:x1+w]
+            dst_roi = dst[y1:y1+h, x1:x1+w]
+            if src_roi.size:
+                cv2.blur(src_roi, (ksize, ksize), dst=dst_roi)
     elif blur_mode == "fill":
         fill_color = cfg.get("blur.fill_color", [80, 80, 80])
         for (x1, y1, w, h) in rects:
-            frame[y1:y1+h, x1:x1+w] = fill_color
+            dst[y1:y1+h, x1:x1+w] = fill_color
     else:
         # gaussian
         ksize = (kernel_size   | 1)
         for (x1, y1, w, h) in rects:
-            roi = frame[y1:y1+h, x1:x1+w]
-            if roi.size:
-                cv2.GaussianBlur(roi, (ksize, ksize), 0, dst=roi)
+            src_roi = src[y1:y1+h, x1:x1+w]
+            dst_roi = dst[y1:y1+h, x1:x1+w]
+            if src_roi.size:
+                cv2.GaussianBlur(src_roi, (ksize, ksize), 0, dst=dst_roi)

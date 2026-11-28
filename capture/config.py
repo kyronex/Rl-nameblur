@@ -31,6 +31,8 @@ class CaptureConfig:
     screen_w: int = field(default_factory=lambda: cfg.get("screen.width"))
     screen_h: int = field(default_factory=lambda: cfg.get("screen.height"))
     capture_fps: int = field(default_factory=lambda: cfg.get("screen.capture_fps"))
+    capture_gap_s: float = field(default_factory=lambda: cfg.get("capture.capture_gap_s", 0.25))
+    max_consecutive_errors: int = field(default_factory=lambda: cfg.get("capture.max_consecutive_errors", 30))
 
     source_priority: List[str] = field(default_factory=lambda: list(cfg.get("capture.source_priority", ["wgc", "dxcam", "cv2", "mss"])))
     probe_timeout_s: float = field(default_factory=lambda: cfg.get("capture.probe_timeout_s"))
@@ -57,6 +59,14 @@ class CaptureConfig:
         if not isinstance(self.capture_fps, int) or self.capture_fps <= 0:
             raise ValueError(
                 f"screen.capture_fps doit être un int > 0, reçu {self.capture_fps!r}"
+            )
+        if not isinstance(self.capture_gap_s, (int, float)) or isinstance(self.capture_gap_s, bool) or not self.capture_gap_s > 0:
+            raise ValueError(
+                f"capture.capture_gap_s doit être > 0, reçu {self.capture_gap_s!r}"
+            )
+        if not isinstance(self.max_consecutive_errors, int) or isinstance(self.max_consecutive_errors, bool) or self.max_consecutive_errors < 1:
+            raise ValueError(
+                f"capture.max_consecutive_errors doit être un int >= 1, reçu {self.max_consecutive_errors!r}"
             )
         if not isinstance(self.source_priority, list) or not self.source_priority:
             raise ValueError(

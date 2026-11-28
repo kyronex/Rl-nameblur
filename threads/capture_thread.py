@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from collections import deque
+from enum import Enum, auto
 from typing import Optional, Tuple
 
 import numpy as np
@@ -14,18 +15,26 @@ from config import cfg
 
 log = logging.getLogger("threads.capture_thread")
 
+class FrameWaitStatus(Enum):
+    FRAME = auto()
+    TIMEOUT = auto()
+    STOPPED = auto()
+
+
 class CaptureThread:
-    """Capture en continu, la main loop prend la dernière frame sans bloquer."""
+    """Capture en continu avec publication atomique (P05.7.1 : GrabStatus,
+    horodatage dans la source et gestion des erreurs consécutives)."""
 
     def __init__(self, source: CaptureSource, target_fps: int = 120) -> None:
         self._source: CaptureSource = source
         self._target_fps: int = target_fps
         self._latest_frame: Optional[np.ndarray] = None
         self._latest_ts: float = 0.0
+        self._frame_id: int = 0
         self._frame_lock = threading.Lock()
+        self._frame_condition = threading.Condition(self._frame_lock)
         self._running: bool = False
         self._thread: Optional[threading.Thread] = None
-        self._frame_id: int = 0
 
         ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
         self._ring_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)
@@ -33,7 +42,8 @@ class CaptureThread:
 
     def start(self) -> None:
         self._source.start(target_fps=self._target_fps)
-        self._running = True
+        with self._frame_condition:
+            self._running = True
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
         log.info(
@@ -42,21 +52,38 @@ class CaptureThread:
         )
 
     def stop(self) -> None:
-        self._running = False
+        with self._frame_condition:
+            self._running = False
+            self._frame_condition.notify_all()
         if self._thread:
             self._thread.join(timeout=2.0)
         self._source.stop()
         log.info("[CaptureThread] Arrêté")
 
-    def get_frame(self) -> Tuple[Optional[np.ndarray], float]:
-        """Récupère la dernière frame (non bloquant)."""
-        with self._frame_lock:
-            return self._latest_frame, self._latest_ts
+    def wait_for_frame(self, last_id: int, timeout: float) -> Tuple[FrameWaitStatus, int, float, Optional[np.ndarray]]:
+        """Attend une frame plus récente, un timeout ou l'arrêt du thread."""
+        deadline = time.perf_counter() + max(0.0, timeout)
+        with self._frame_condition:
+            while True:
+                if not self._running:
+                    return FrameWaitStatus.STOPPED, self._frame_id, self._latest_ts, self._latest_frame
+                if self._latest_frame is not None and self._frame_id > last_id:
+                    return FrameWaitStatus.FRAME, self._frame_id, self._latest_ts, self._latest_frame
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0.0:
+                    return FrameWaitStatus.TIMEOUT, self._frame_id, self._latest_ts, self._latest_frame
+                self._frame_condition.wait(remaining)
 
-    def get_frame_id(self) -> int:
-        """Retourne l'ID de la dernière frame capturée."""
-        with self._frame_lock:
-            return self._frame_id
+    def _publish(self, frame: np.ndarray, ts: float) -> None:
+        frame = frame.copy()
+        frame.flags.writeable = False
+        with self._frame_condition:
+            self._frame_id += 1
+            self._latest_frame = frame
+            self._latest_ts = ts
+            if self._frame_ring is not None:
+                self._frame_ring.append((self._frame_id, frame.copy()))
+            self._frame_condition.notify_all()
 
     def get_ring_frame(self, frame_id: int) -> Optional[np.ndarray]:
         """Retourne la frame copiée pour frame_id, ou None si évincée/absente."""
@@ -91,12 +118,5 @@ class CaptureThread:
                 _diag_count = 0
                 _diag_t0 = time.perf_counter()
 
-            frame = frame.copy()
-            #frame.flags.writeable = False
             ts = time.perf_counter()
-            with self._frame_lock:
-                self._latest_frame = frame
-                self._latest_ts = ts
-                self._frame_id += 1
-                if self._frame_ring is not None:
-                    self._frame_ring.append((self._frame_id, frame.copy()))
+            self._publish(frame, ts)
