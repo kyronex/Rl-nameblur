@@ -9,7 +9,7 @@ from enum import Enum, auto
 from typing import Optional, Tuple
 
 import numpy as np
-from capture.base import CaptureSource
+from capture.base import CaptureSource, GrabResult, GrabStatus
 from bench import bench
 from config import cfg
 
@@ -35,6 +35,8 @@ class CaptureThread:
         self._frame_condition = threading.Condition(self._frame_lock)
         self._running: bool = False
         self._thread: Optional[threading.Thread] = None
+        self.stop_reason: Optional[str] = None
+        self._max_consecutive_errors: int = cfg.get("capture.max_consecutive_errors", 30)
 
         ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
         self._ring_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)
@@ -44,6 +46,7 @@ class CaptureThread:
         self._source.start(target_fps=self._target_fps)
         with self._frame_condition:
             self._running = True
+            self.stop_reason = None
         self._thread = threading.Thread(target=self._worker, daemon=True)
         self._thread.start()
         log.info(
@@ -53,6 +56,8 @@ class CaptureThread:
 
     def stop(self) -> None:
         with self._frame_condition:
+            if self.stop_reason is None:
+                self.stop_reason = "requested"
             self._running = False
             self._frame_condition.notify_all()
         if self._thread:
@@ -100,14 +105,61 @@ class CaptureThread:
         _diag_t0 = time.perf_counter()
         source_name = self._source.name
 
+        consecutive_errors = 0
         while self._running:
-            with bench.timer("capture_frame_ms"):
-                frame = self._source.grab()
-            if frame is None:
-                bench.count("capture_drop")
+            try:
+                with bench.timer("capture_frame_ms"):
+                    result = self._source.grab()
+            except Exception:
+                log.exception("[CaptureThread] Exception non gérée par grab() (source=%s)", source_name)
+                result = GrabResult(GrabStatus.ERROR, None, None)
+
+            if result.status is GrabStatus.NO_NEW_FRAME:
+                bench.count("capture_no_new_frame")
                 time.sleep(0.001)
                 continue
+            if result.status is GrabStatus.ERROR:
+                bench.count("capture_error")
+                log.error("[CaptureThread] Erreur de capture (source=%s)", source_name)
+                consecutive_errors += 1
+                if consecutive_errors >= self._max_consecutive_errors:
+                    log.error(
+                        "[CaptureThread] Arrêt après %d erreurs consécutives (max=%d)",
+                        consecutive_errors, self._max_consecutive_errors,
+                    )
+                    with self._frame_condition:
+                        if self.stop_reason is None:
+                            self.stop_reason = "max_errors"
+                        self._running = False
+                        self._frame_condition.notify_all()
+                    # TODO: évolution possible = redémarrer la source (stop() puis start()) avec backoff avant d'abandonner.
+                continue
+            if result.status is GrabStatus.CLOSED:
+                bench.count("capture_closed")
+                with self._frame_condition:
+                    if self.stop_reason is None:
+                        self.stop_reason = "closed"
+                    self._running = False
+                    self._frame_condition.notify_all()
+                continue
 
+            consecutive_errors = 0
+            frame = result.frame
+            ts = result.frame_ts
+            if frame is None or ts is None:
+                # Defensive handling: malformed OK results violate GrabResult contract.
+                log.error("[CaptureThread] Résultat OK incomplet (source=%s)", source_name)
+                bench.count("capture_error")
+                consecutive_errors += 1
+                if consecutive_errors >= self._max_consecutive_errors:
+                    with self._frame_condition:
+                        if self.stop_reason is None:
+                            self.stop_reason = "max_errors"
+                        self._running = False
+                        self._frame_condition.notify_all()
+                continue
+
+            consecutive_errors = 0
             _diag_count += 1
             _diag_elapsed = time.perf_counter() - _diag_t0
             if _diag_elapsed >= 5.0:
@@ -118,5 +170,4 @@ class CaptureThread:
                 _diag_count = 0
                 _diag_t0 = time.perf_counter()
 
-            ts = time.perf_counter()
             self._publish(frame, ts)

@@ -31,7 +31,7 @@ import logging
 from time import perf_counter, sleep
 from typing import Dict, Optional, Type
 
-from capture.base import CaptureSource, CaptureSourceNotFound
+from capture.base import CaptureSource, CaptureSourceNotFound, GrabStatus, GrabStatus
 from capture.sources import ALLOWED_SOURCES
 from capture.config import CaptureConfig
 from capture.dxcam_source import DXCamSource
@@ -150,12 +150,15 @@ class SourceSelector:
         deadline = perf_counter() + timeout_s
         try:
             while perf_counter() < deadline:
-                frame = source.grab()
-                if frame is not None:
+                result = source.grab()
+                if result.status is GrabStatus.OK:
                     valid_frames += 1
                     if valid_frames >= min_frames:
                         break
-                else:
+                elif result.status is GrabStatus.CLOSED:
+                    log.warning("[%s] Source fermée pendant la probe", name)
+                    break
+                elif result.status in (GrabStatus.NO_NEW_FRAME, GrabStatus.ERROR):
                     sleep(_PROBE_GRAB_BACKOFF_S)
         except Exception as e:
             log.warning("[%s] grab() a levé pendant la probe : %s", name, e)

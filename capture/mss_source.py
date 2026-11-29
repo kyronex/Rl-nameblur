@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
+from time import perf_counter
 
 import mss
 import numpy as np
 
-from capture.base import CaptureSource
+from capture.base import CaptureSource, GrabResult, GrabStatus, GrabResult, GrabStatus
 from capture.config import CaptureConfig
 
 log = logging.getLogger("capture.mss_source")
@@ -39,6 +40,9 @@ class MSSSource(CaptureSource):
     target_fps :
         Reçu pour conformité au contrat A1, stocké en attribut, non utilisé activement.
         MSS capture à la cadence d'appel de grab() (synchrone), pas de stream interne.
+
+    Chaque appel réussi produit une image neuve; cette source ne renvoie jamais NO_NEW_FRAME.
+    Le FPS de capture peut donc être artificiellement élevé; limite acceptée pour une source de secours.
     """
 
     _monitors_logged: bool = False  # flag de classe, partagé
@@ -101,16 +105,21 @@ class MSSSource(CaptureSource):
             f"({actual_w}x{actual_h}) — target_fps={target_fps} (indicatif, non utilisé)"
         )
 
-    def grab(self) -> Optional[np.ndarray]:
+    def grab(self) -> GrabResult:
         if not self._started or self._sct is None or self._monitor is None:
-            return None
+            return GrabResult(GrabStatus.CLOSED, None, None)
 
-        # MSS retourne un objet ScreenShot avec buffer BGRA.
-        # Conversion BGRA → RGB via slicing numpy (zéro dépendance cv2 ici).
-        shot = self._sct.grab(self._monitor)
-        frame_bgra = np.asarray(shot, dtype=np.uint8)  # (H, W, 4) BGRA
-        frame_rgb = frame_bgra[:, :, [2, 1, 0]]         # BGRA → RGB (drop alpha)
-        return np.ascontiguousarray(frame_rgb)          # garantit contiguïté pour downstream
+        try:
+            # MSS retourne un objet ScreenShot avec buffer BGRA.
+            shot = self._sct.grab(self._monitor)
+            frame_ts = perf_counter()
+            # Conversion BGRA → RGB via slicing numpy (zéro dépendance cv2 ici).
+            frame_bgra = np.asarray(shot, dtype=np.uint8)  # (H, W, 4) BGRA
+            frame_rgb = frame_bgra[:, :, [2, 1, 0]]         # BGRA → RGB (drop alpha)
+            return GrabResult(GrabStatus.OK, np.ascontiguousarray(frame_rgb), frame_ts)
+        except Exception as e:
+            log.warning("[MSS] grab() a échoué : %s", e)
+            return GrabResult(GrabStatus.ERROR, None, None)
 
     def stop(self) -> None:
         if not self._started:

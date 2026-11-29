@@ -358,13 +358,23 @@ Les scénarios normatifs et leurs assertions sont définis une seule fois dans l
 
 ### P05.7 — Frame dumper, ring et événements lifecycle
 
-**Statut : décisions actées; implémentation et validations à faire.** Cette section complète P05.4 et A9.1–A9.2 sans modifier P05.1–P05.6. Les contrats ci-dessous sont normatifs pour les sources, le ring temporel, le dump des événements et les compteurs. La documentation annexe citée sera mise à jour et vérifiée après l’achèvement de toute la refactorisation, conformément à la convention générale.
+**Statut : implémenté (code); validations runtime matériel à faire.** Cette section complète P05.4 et A9.1–A9.2 sans modifier P05.1–P05.6. Les contrats ci-dessous sont normatifs pour les sources, le ring temporel, le dump des événements et les compteurs. La documentation annexe citée sera mise à jour et vérifiée après l’achèvement de toute la refactorisation, conformément à la convention générale.
 
 #### P05.7.1 — Horodatage et erreurs des sources de capture
 
+**Lot P05.7.1 — implémenté (2026-11-29).**
+
+- Contrat `GrabStatus`/`GrabResult` : OK, absence de nouvelle frame, erreur récupérable et fermeture terminale; frame/timestamp uniquement pour OK.
+- Timestamps monotones pris dans les sources au point de capture; WGC associe frame, timestamp et séquence sous le même verrou, et signale la fermeture.
+- CaptureThread compte les trois états bench, tolère les erreurs jusqu’au seuil, notifie `STOPPED` avec une raison lisible et conserve l’ordre d’arrêt A3.
+- Sonde : ne compte que OK, attend 5 ms sur NO_NEW_FRAME et échoue immédiatement sur CLOSED.
+- DXCam reste à mesurer; le redémarrage avec backoff est un TODO; les JSONL historiques utilisent `capture_drop` (migration documentaire P08); cv2/MSS produisent une image à chaque appel et peuvent surestimer le FPS.
+- Fichiers touchés : `base.py`, `selector.py`, `wgc_source.py`, `dxcam_source.py`, `cv2_source.py`, `mss_source.py`, `capture_thread.py`, `main.py`, `Global_Bug.md`.
+- Constats capture C1–C6 : **corrigés par P05.7.1**.
+
 **Contexte/problème.** Les sources sans callback ne disposent pas d’un instant de capture livré par un callback; les exceptions backend ne doivent pas se transformer en absence de frame silencieuse.
 
-**Décisions retenues.** Pour `DXCam`, `cv2` et `MSS`, appeler `capture_ts = perf_counter()` immédiatement après l’appel qui récupère l’image. `GrabStatus` (statuts source : `FRAME`, `NO_NEW`, `ERROR`, `CLOSED`) distingue le statut d’acquisition des retours d’attente A3 (`FRAME`, `TIMEOUT`, `STOPPED`). Chaque source intercepte ses propres exceptions et renvoie `ERROR`. `CaptureThread` journalise et compte les `ERROR` consécutifs; il remet le streak à zéro à un statut non erreur. À N erreurs consécutives, la source/thread passe à `CLOSED`, puis l’attente de capture se termine par `STOPPED`. La clé `max_consecutive_errors` de `CaptureConfig` porte ce seuil; sa valeur par défaut canonique est `N = 30` (environ 0,5 s à 60 FPS). **Statut : Actée, calibrage ultérieur.**
+**Décisions retenues.** Pour `DXCam`, `cv2` et `MSS`, appeler `capture_ts = perf_counter()` immédiatement après l’appel qui récupère l’image. `GrabStatus` (statuts source : `FRAME`, `NO_NEW`, `ERROR`, `CLOSED`) distingue le statut d’acquisition des retours d’attente A3 (`FRAME`, `TIMEOUT`, `STOPPED`). Chaque source intercepte ses propres exceptions et renvoie `ERROR`. `CaptureThread` journalise et compte les `ERROR` consécutifs; le streak est remis à zéro sur `OK` et reste inchangé sur `NO_NEW_FRAME`. À N erreurs consécutives, le thread s’arrête avec `stop_reason = max_errors` et notifie l’attente (`STOPPED`); `CLOSED` conserve sa raison distincte. La clé `max_consecutive_errors` de `CaptureConfig` porte ce seuil; sa valeur par défaut canonique est `N = 30` (environ 0,5 s à 60 FPS). **Statut : Actée, calibrage ultérieur.**
 
 **Options écartées et raisons.** Ne pas horodater avant l’acquisition ou au traitement ultérieur : cela daterait l’appel plutôt que la frame obtenue. Ne pas laisser remonter les exceptions backend : les consommateurs ont besoin d’un contrat uniforme (`ERROR`) et d’un comptage central. Ne pas fermer au premier `ERROR` : la décision permet de tolérer des erreurs transitoires, jusqu’au seuil.
 
@@ -754,3 +764,9 @@ Validation restant à faire : provoquer un reload pendant une détection pour v�
 | P09   | Conception planifiée après P05; intégration planifiée après P07                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Tests de snapshot par cycle et reload concurrent                                                                                                                                                                                                                                                                |
 
 Les limites factuelles à garder à l’esprit sont les suivantes : les validations signalées comme rapportées ne sont pas rejouées ici et aucun journal de test n’est reproduit; l’intégration du floutage initial P04 n’est pas démontrée; le changement de cible WGC vers `window`/`Rocket League` est volontairement reporté/abandonné et la configuration conserve `monitor`/`Player`. Aucun écart technique P03 ne reste dans les éléments examinés; P03.3 est le seul report volontaire. Les comportements de chaque module sont précisés dans les fiches avec des références `module:fonction`; les validations non établies ne sont pas présentées comme acquises.
+
+## Note d’exécution — bancs de gel et de mesure des sources (2026-11-29)
+
+- Le gel côté capture (H1-b) devient le test de référence du lot A1. Le wrapper `main_freeze.py` ne doit pas être présenté comme ce test : il gèle uniquement l’appel de sortie `send()` (H1-a), tandis que capture et traitement continuent.
+- L’ancien `main_freeze.py` relisait les frames conservées par `CaptureThread`; compter ces lectures comme des frames nouvelles faussait le FPS de capture. Les statistiques de callbacks WGC et les accès `get_frame()` / `get_frame_id()` ne font pas partie du nouveau banc.
+- Le choix de la détection d’une frame nouvelle pour DXCam reste en attente des mesures produites par `test_sources.py` (comparaison des statuts, timestamps, hashes de miniatures et identités d’objets); aucune décision DXCam n’est préjugée ici.

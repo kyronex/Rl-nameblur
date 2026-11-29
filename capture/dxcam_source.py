@@ -4,18 +4,17 @@ Implémentation CaptureSource pour DXCam (capture DirectX, Windows).
 
 Spécificités DXCam :
     - Sortie native RGB si output_color="RGB" (pas de conversion ici).
-    - get_latest_frame() retourne None tant qu'aucune frame n'est prête (comportement nominal, propagé tel quel par grab()).
+    - get_latest_frame() peut retourner None : statut NO_NEW_FRAME. Le comportement réel (bloquant ou dernière frame répétée) n'est pas vérifié ; à mesurer avec le compteur de main_freeze.py avant de choisir une détection par identité.
     - Capture FSE (Fullscreen Exclusive) instable : c'est précisément pourquoi le SourceSelector existe (Phase 4).
 """
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from time import perf_counter
 
 import dxcam
-import numpy as np
 
-from capture.base import CaptureSource
+from capture.base import CaptureSource, GrabResult, GrabStatus, GrabResult, GrabStatus
 from capture.config import CaptureConfig
 
 log = logging.getLogger("capture.dxcam_source")
@@ -63,12 +62,19 @@ class DXCamSource(CaptureSource):
         self._started = True
         log.info(f"[DXCam] Démarré @ {target_fps} fps cible")
 
-    def grab(self) -> Optional[np.ndarray]:
+    def grab(self) -> GrabResult:
         if not self._started or self._camera is None:
-            return None
-        # DXCam délivre déjà du RGB (output_color="RGB"), pas de conversion.
-        # None retourné nominalement quand aucune nouvelle frame n'est prête.
-        return self._camera.get_latest_frame()
+            return GrabResult(GrabStatus.CLOSED, None, None)
+        try:
+            # DXCam délivre déjà du RGB (output_color="RGB"), pas de conversion.
+            frame = self._camera.get_latest_frame()
+            frame_ts = perf_counter()
+            if frame is None:
+                return GrabResult(GrabStatus.NO_NEW_FRAME, None, None)
+            return GrabResult(GrabStatus.OK, frame, frame_ts)
+        except Exception as e:
+            log.warning("[DXCam] get_latest_frame() a échoué : %s", e)
+            return GrabResult(GrabStatus.ERROR, None, None)
 
     def stop(self) -> None:
         if not self._started:

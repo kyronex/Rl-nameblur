@@ -20,19 +20,20 @@ target_fps :
 Thread-safety :
     on_frame_arrived() s'exécute dans le thread interne WGC.
     grab() s'exécute dans le thread appelant (main loop ou SourceSelector).
-    _lock protège _latest_frame entre ces deux threads.
+    _lock protège la frame, son timestamp, la séquence et l'état de fermeture entre ces deux threads.
 """
 from __future__ import annotations
 
 import logging
 import threading
+from time import perf_counter
 from typing import Optional
 
 import cv2
 import numpy as np
 from windows_capture import CaptureControl, Frame, WindowsCapture
 
-from capture.base import CaptureSource
+from capture.base import CaptureSource, GrabResult, GrabStatus
 from capture.config import CaptureConfig
 
 log = logging.getLogger("capture.wgc_source")
@@ -52,6 +53,11 @@ class WgcSource(CaptureSource):
         self._capture: Optional[WindowsCapture] = None
         self._capture_control: Optional[CaptureControl] = None
         self._latest_frame: Optional[np.ndarray] = None
+        self._latest_ts: Optional[float] = None
+        self._sequence: int = 0
+        self._last_grab_sequence: int = 0
+        self._closed: bool = False
+        self._callback_error: bool = False
         self._lock: threading.Lock = threading.Lock()
         self._started: bool = False
 
@@ -107,12 +113,15 @@ class WgcSource(CaptureSource):
             # L'arrêt se fait exclusivement via self._capture_control (CaptureControl)
             # retourné par start_free_threaded() — on n'utilise pas ce capture_control local.
 
+            frame_ts = perf_counter()
             try:
                 frame_rgb: np.ndarray = cv2.cvtColor(
                     frame.frame_buffer, cv2.COLOR_BGRA2RGB
                 )
             except Exception as e:
                 log.warning(f"[WGC] Conversion frame échouée : {e}")
+                with self._lock:
+                    self._callback_error = True
                 return
 
             # Validation résolution — WARNING uniquement (source externe, cohérent Cv2Source)
@@ -126,14 +135,25 @@ class WgcSource(CaptureSource):
 
             with self._lock:
                 self._latest_frame = frame_rgb
+                self._latest_ts = frame_ts
+                self._sequence += 1
 
         @self._capture.event
         def on_closed() -> None:
             log.info("[WGC] Source fermée (on_closed)")
             with self._lock:
+                self._closed = True
                 self._latest_frame = None
+                self._latest_ts = None
 
         # --- Démarrage ---
+        with self._lock:
+            self._closed = False
+            self._callback_error = False
+            self._latest_frame = None
+            self._latest_ts = None
+            self._sequence = 0
+            self._last_grab_sequence = 0
         try:
             # start_free_threaded() démarre le thread WGC et retourne un CaptureControl
             self._capture_control = self._capture.start_free_threaded()
@@ -148,11 +168,19 @@ class WgcSource(CaptureSource):
             f"(target_fps={target_fps} indicatif, non utilisé)"
         )
 
-    def grab(self) -> Optional[np.ndarray]:
+    def grab(self) -> GrabResult:
         if not self._started:
-            return None
+            return GrabResult(GrabStatus.CLOSED, None, None)
         with self._lock:
-            return self._latest_frame
+            if self._closed:
+                return GrabResult(GrabStatus.CLOSED, None, None)
+            if self._callback_error:
+                self._callback_error = False
+                return GrabResult(GrabStatus.ERROR, None, None)
+            if self._sequence == self._last_grab_sequence or self._latest_frame is None:
+                return GrabResult(GrabStatus.NO_NEW_FRAME, None, None)
+            self._last_grab_sequence = self._sequence
+            return GrabResult(GrabStatus.OK, self._latest_frame, self._latest_ts)
 
     def stop(self) -> None:
         if not self._started:
@@ -174,5 +202,6 @@ class WgcSource(CaptureSource):
             self._started = False
             with self._lock:
                 self._latest_frame = None
+                self._latest_ts = None
+                self._closed = True
             log.info("[WGC] Arrêté")
-

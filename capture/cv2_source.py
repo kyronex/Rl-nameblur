@@ -13,12 +13,12 @@ from __future__ import annotations
 
 import logging
 from typing import Optional, List, Tuple
+from time import perf_counter
 
 import cv2
-import numpy as np
 from pygrabber.dshow_graph import FilterGraph
 
-from capture.base import CaptureSource
+from capture.base import CaptureSource, GrabResult, GrabStatus, GrabResult, GrabStatus
 from capture.config import CaptureConfig
 
 log = logging.getLogger("capture.cv2_source")
@@ -31,6 +31,9 @@ class Cv2Source(CaptureSource):
     Idempotence :
         - start() : no-op si déjà démarrée.
         - stop()  : no-op si déjà arrêtée ou jamais démarrée.
+
+    Chaque appel réussi produit une image neuve; cette source ne renvoie jamais NO_NEW_FRAME.
+    Le FPS de capture peut donc être artificiellement élevé; limite acceptée pour une source de secours.
 
     Découverte device :
         Énumération DirectShow via pygrabber, filtre par substring (config.cv2_device_name, case-insensitive).
@@ -157,17 +160,23 @@ class Cv2Source(CaptureSource):
         self._device_index = idx
         self._started = True
 
-    def grab(self) -> Optional[np.ndarray]:
+    def grab(self) -> GrabResult:
         if not self._started or self._cap is None:
-            return None
+            return GrabResult(GrabStatus.CLOSED, None, None)
 
-        ret, frame_bgr = self._cap.read()
-        if not ret or frame_bgr is None:
-            return None
+        try:
+            ret, frame_bgr = self._cap.read()
+            frame_ts = perf_counter()
+            if not ret or frame_bgr is None:
+                log.warning("[cv2] read() n'a pas fourni de frame")
+                return GrabResult(GrabStatus.ERROR, None, None)
 
-        # Conversion BGR → RGB obligatoire (contrat A1)
-        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        return frame_rgb
+            # Conversion BGR → RGB obligatoire (contrat A1)
+            frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+            return GrabResult(GrabStatus.OK, frame_rgb, frame_ts)
+        except Exception as e:
+            log.warning("[cv2] grab() a échoué : %s", e)
+            return GrabResult(GrabStatus.ERROR, None, None)
 
     def stop(self) -> None:
         if not self._started:
