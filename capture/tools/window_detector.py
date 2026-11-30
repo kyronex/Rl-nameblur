@@ -1,3 +1,5 @@
+# capture/tools/window_detector.py
+
 import ctypes
 
 EnumWindows = ctypes.windll.user32.EnumWindows

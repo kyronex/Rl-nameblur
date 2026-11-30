@@ -1,3 +1,6 @@
+# capture/tools/test_sources.py
+#python -m capture.tools.test_sources --source dxcam --scenario image
+
 """Mesure mono-session, sans threads, d'une source de capture."""
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ def _parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Mesure directe d'une source de capture")
     parser.add_argument("--source", required=True, choices=("wgc", "dxcam", "cv2", "mss"))
     parser.add_argument("--scenario", required=True, help="nom libre du scénario de mesure")
-    parser.add_argument("--duration", type=float, default=30.0, help="durée en secondes (défaut: 30)")
+    parser.add_argument("--duration", type=float, default=15.0, help="durée en secondes (défaut: 30)")
     args = parser.parse_args(argv)
     if args.duration <= 0:
         parser.error("--duration doit être strictement positif")
