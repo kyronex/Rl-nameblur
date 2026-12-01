@@ -10,6 +10,8 @@ screen:
   vcam_fps: 120 # Fréquence de sortie vers la caméra virtuelle — indépendant du capture_fps (main.py)  # [FROID]
 
 capture:
+  capture_gap_s: 0.25 # à calibrer  # [FROID]
+  max_consecutive_errors: 30 # à calibrer  # [FROID]
   source_priority: ["wgc", "dxcam", "cv2", "mss"] # Ordre de tentative — première source validée par probe = retenue (capture/selector.py)  # [FROID]
   probe_timeout_s: 0.5 # Durée max (s) pour valider une source (start + N frames + stop) — (capture/selector.py)  # [FROID]
   probe_min_frames: 1 # Nombre min de frames valides pendant la probe pour valider la source — (capture/selector.py)  # [FROID]

@@ -31,8 +31,8 @@ class CaptureConfig:
     screen_w: int = field(default_factory=lambda: cfg.get("screen.width"))
     screen_h: int = field(default_factory=lambda: cfg.get("screen.height"))
     capture_fps: int = field(default_factory=lambda: cfg.get("screen.capture_fps"))
-    capture_gap_s: float = field(default_factory=lambda: cfg.get("capture.capture_gap_s", 0.25))
-    max_consecutive_errors: int = field(default_factory=lambda: cfg.get("capture.max_consecutive_errors", 30))
+    capture_gap_s: float = field(default_factory=lambda: cfg.get("capture.capture_gap_s"))
+    max_consecutive_errors: int = field(default_factory=lambda: cfg.get("capture.max_consecutive_errors"))
 
     source_priority: List[str] = field(default_factory=lambda: list(cfg.get("capture.source_priority", ["wgc", "dxcam", "cv2", "mss"])))
     probe_timeout_s: float = field(default_factory=lambda: cfg.get("capture.probe_timeout_s"))

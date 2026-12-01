@@ -25,7 +25,9 @@ class CaptureThread:
     """Capture en continu avec publication atomique (P05.7.1 : GrabStatus,
     horodatage dans la source et gestion des erreurs consécutives)."""
 
-    def __init__(self, source: CaptureSource, target_fps: int = 120) -> None:
+    def __init__(self, source: CaptureSource, target_fps: int = 120,max_consecutive_errors: int = 30) -> None:
+        if max_consecutive_errors < 1:
+            raise ValueError(f"max_consecutive_errors doit être >= 1 (reçu {max_consecutive_errors})")
         self._source: CaptureSource = source
         self._target_fps: int = target_fps
         self._latest_frame: Optional[np.ndarray] = None
@@ -36,7 +38,7 @@ class CaptureThread:
         self._running: bool = False
         self._thread: Optional[threading.Thread] = None
         self.stop_reason: Optional[str] = None
-        self._max_consecutive_errors: int = cfg.get("capture.max_consecutive_errors", 30)
+        self._max_consecutive_errors: int = max_consecutive_errors
 
         ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
         self._ring_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)

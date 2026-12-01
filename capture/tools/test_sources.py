@@ -123,7 +123,10 @@ def _run(args):
                         summary["statuses"]["EXCEPTION"] += 1
                         log.exception("source=%s scenario=%s exception pendant mesure de frame", args.source, args.scenario)
                 elif status is GrabStatus.CLOSED:
-                    break
+                    raise SystemExit(
+                        f"source={args.source} scenario={args.scenario} "
+                        "GrabStatus.CLOSED reçu pendant l'essai"
+                    )
                 elif status is GrabStatus.NO_NEW_FRAME:
                     time.sleep(0.001)
 

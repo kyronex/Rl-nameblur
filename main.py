@@ -76,7 +76,7 @@ def main(hooks=None):
     # ═══════════════════════════════════════════════════════
     #  LANCEMENT
     # ═══════════════════════════════════════════════════════
-    capturer = CaptureThread(source=_source, target_fps=CAPTURE_FPS)
+    capturer = CaptureThread(source=_source, target_fps=CAPTURE_FPS, max_consecutive_errors=capture_cfg.max_consecutive_errors)
     capturer.start()
 
     # ── Frame Dumper
@@ -107,7 +107,7 @@ def main(hooks=None):
             log.info("⚡ FAST TRACKING ACTIVÉ")
         log.info("📸 En cours... (Ctrl+C pour arrêter)")
 
-        sender = SendThread(sender_target, SCREEN_WIDTH, SCREEN_HEIGHT)
+        sender = SendThread(sender_target, SCREEN_WIDTH, SCREEN_HEIGHT, gap_timeout_s=capture_cfg.capture_gap_s)
         sender.start()
 
 
