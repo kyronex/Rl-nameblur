@@ -18,7 +18,7 @@
 - **SlowResult** : résultat Slow immuable attaché à la frame réellement analysée, avec ses zones et temps de traitement; il conserve notamment l’identité et le timestamp de la frame source.
 - **event_frame_id** : identifiant entier obligatoire de la frame associée à un événement lifecycle, utilisé pour retrouver la bonne image dans le dumper.
 - **source_frame_id** : identifiant entier obligatoire de la frame effectivement analysée par Slow; hors Slow, il est égal à `event_frame_id`.
-- **RuntimeConfig** : configuration runtime complète et validée, agrégée avant utilisation; un snapshot cohérent est publié par cycle et les refus sont identiques au démarrage et au rechargement.
+- **RuntimeConfig** : configuration runtime complète et validée, agrégée avant utilisation; le snapshot cohérent par cycle et le rechargement à chaud sont gelés jusqu’à L8.2; les refus sont identiques au démarrage et au rechargement.
 - **timebase** : contrat/module partagé de temps métier fondé sur les timestamps de capture, notamment `core/timebase.py` et `is_elapsed`.
 - **Ring dumper** : tampon temporel borné de frames capturées, permettant d’associer un événement à sa frame et, si prévu, aux frames de contexte autour.
 - **Checklist visuelle** : vérification observable à l’écran ou dans la sortie décrite pour chaque lot/sous-lot; elle constitue son critère de clôture.
@@ -29,20 +29,27 @@
 - **ARB-1 — Commits complets et exécutables.** Chaque sous-lot `Lx.y` forme un commit complet; l’application doit démarrer et tourner à chaque commit. Aucun état intermédiaire ne doit nécessiter des commits suivants pour fonctionner.
 - **ARB-2 — Clôture visuelle et retrait du rejeu.** Un lot est clos sur validation visuelle de sa checklist. Le lot L0 (rejeu) est retiré du plan; aucun lot de rejeu générique n’est créé. Les preuves runtime ponctuelles non fournies demeurent explicitement non vérifiables.
 - **ARB-3 — L5 Fast unifié.** P07, A10 et A7 sont fusionnés en L5. Fast devient proposeur; seul `main` applique au registry. `fast_lost_report` peut avoir au plus une frame de retard.
-- **ARB-4 — RuntimeConfig dès L1.** RuntimeConfig est complète dès L1. La validation croisée `max_slow_age_s > capture_gap_s` s’effectue dans `__post_init__` après agrégation des deux paramètres; même refus au démarrage et au rechargement. Un snapshot est publié par cycle (P09). Le contrôle de `capture_gap_s` est donc fait après agrégation.
+- **ARB-4 — RuntimeConfig dès L1.** RuntimeConfig est complète dès L1. La validation croisée `max_slow_age_s > capture_gap_s` s’effectue dans `__post_init__` après agrégation des deux paramètres; même refus au démarrage et au rechargement. Le rechargement à chaud et le snapshot de configuration par cycle sont gelés jusqu’à L8.2; aucun snapshot par cycle n’est publié en L1. Le contrôle de `capture_gap_s` est donc fait après agrégation.
 - **ARB-5 — `event_frame_id`.** C’est un `int` obligatoire, introduit dans sa forme finale en L2.2; tous les appels `emit_lifecycle` sont adaptés dans le même commit. Le contrat nullable/transitoire est rejeté. Les événements hors cycle (purge au rechargement, arrêt) reprennent le contexte de la dernière frame traitée, sans sentinelle.
 - **ARB-5a — `source_frame_id`.** C’est un `int` obligatoire; hors Slow, il vaut `event_frame_id`. Introduit en L3.1 en même temps que `SlowResult`, la correction du phash sur la frame analysée et tous ses consommateurs.
 - **ARB-6 — Module temps.** Le module commun est `core/timebase.py`.
-- **ARB-7 — Paramètres.** `dt_cap = 0.5` (valeur par défaut à calibrer (RuntimeConfig)); appliquer strictement `fast_lost_after_s > fast_max_drift_s`; appliquer le point source D2 (`target_fps=120`) en L1.2.
+- **ARB-7 — Paramètres.** La valeur de `dt_cap` est différée au lot L1.2 (point ouvert 2.1); appliquer strictement `fast_lost_after_s > fast_max_drift_s`; appliquer le point source D2 (`target_fps=120`) en L1.2.
 - **ARB-8 — P06.** Le point P06 est placé en L8.
 - **ARB-9 — Suspicion levée par Slow seulement.** Un résultat Slow accepté lève `fast_suspect`; un résultat Slow rejeté ne modifie pas ce flag. Fast peut suivre la géométrie d’un masque suspect, mais ne blanchit ni ne réactive un masque. Un `fast_lost_report` accepté met à jour le cycle de perte; seul un Slow ultérieur lève la suspicion.
 - **ARB-10 — Aucun seuil Fast de sortie de suspicion.** Les sorties déclenchées par le nombre ou la qualité des matchs Fast, ainsi que la clé de configuration proposée pour compter ces matchs, sont abandonnées.
 - **ARB-11 — Contrat Fast en suspicion.** `fast_suspect` figure dans `FastMaskView` et dans la construction du snapshot. Fast ne repropose pas en boucle `fast_lost_report` pour un masque déjà suspect.
 - **ARB-12 — Bypass NCC désactivé en suspicion.** Lorsque `fast_suspect` est vrai, le bypass est désactivé et un `matchTemplate` est exécuté pour chaque masque suspect et chaque tick; le surcoût est attendu et évite de prendre un score synthétique de bypass pour une validation.
 - **ARB-13 — Cohérence documentaire des règles de suspicion.** Les règles antérieures contradictoires, notamment toute sortie déclenchée par un nombre de correspondances Fast, sont remplacées par les arbitrages ARB-9 à ARB-12.
-- **ARB-14 — Cycle de vie et floutage (décision héritée, correspondance en annexe).** `PENDING` n’est jamais flouté. À la création, la détection Slow compte comme première détection: si `confirm_after <= 1`, création directement en `CONFIRMED`; sinon `PENDING`. Après le nombre requis de matchs Fast consécutifs, un masque `PENDING` devient `TENTATIVE`, jamais `CONFIRMED`; les matchs Fast maintiennent `TENTATIVE` sans confirmer. Une nouvelle détection Slow incrémente `slow_detection_count`; seul le seuil `confirm_after` atteint par Slow confirme. Un `fast_lost_report` accepté place `fast_suspect=true` en `PENDING`/`TENTATIVE` sans les faire passer à `LOST`, et fait passer un `CONFIRMED` à `LOST`; Fast ne réactive jamais et un résultat Fast sur `LOST` est ignoré. Un Slow accepté lève la suspicion; une détection Slow réactive `LOST→CONFIRMED` uniquement si le masque était déjà confirmé. Les états non confirmés sont directement supprimés sur TTL ou garde-fou `unconfirmed_max_slow_gap_s`; un `LOST` expiré est supprimé. Toute suppression émet une seule fois `REMOVED` avec le motif défini pour le point P05.7.8; `REMOVED` est un événement, jamais un état de masque. La priorité d’éviction est `LOST < PENDING < TENTATIVE < CONFIRMED`; toute montée d’état remet à zéro `fast_match_streak` et `fast_miss_count`, sans effacer `slow_detection_count` ni les totaux bench. Le snapshot Fast porte `fast_suspect`, exclut `LOST` et inclut les états non confirmés; le bypass NCC est désactivé sur les masques suspects. Le détail d’intégration est rattaché au sous-lot L4.2 et aux points associés.
+- **ARB-14 — Cycle de vie et floutage (décision héritée, correspondance en annexe).** `PENDING` n’est jamais flouté. À la création, la détection Slow compte comme première détection: si `confirm_after <= 1`, création directement en `CONFIRMED`; sinon `PENDING`. Après le nombre requis de matchs Fast consécutifs, un masque `PENDING` devient `TENTATIVE`, jamais `CONFIRMED`; les matchs Fast maintiennent `TENTATIVE` sans confirmer. Une nouvelle détection Slow incrémente `slow_detection_count`; seul le seuil `confirm_after` atteint par Slow confirme. Un `fast_lost_report` accepté place `fast_suspect=true` en `PENDING`/`TENTATIVE` sans les faire passer à `LOST`, et fait passer un `CONFIRMED` à `LOST`; Fast ne réactive jamais et un résultat Fast sur `LOST` est ignoré. Un Slow accepté lève la suspicion; une détection Slow réactive `LOST→CONFIRMED` uniquement si le masque était déjà confirmé. Les états non confirmés sont directement supprimés sur TTL ou garde-fou `unconfirmed_max_slow_gap_s`; un `LOST` expiré est supprimé. Toute suppression émet une seule fois `REMOVED` avec un motif; la correspondance exacte des motifs est différée au lot L4.2 (point ouvert 2.3); `REMOVED` est un événement, jamais un état de masque. La priorité d’éviction est `LOST < PENDING < TENTATIVE < CONFIRMED`; toute montée d’état remet à zéro `fast_match_streak` et `fast_miss_count`, sans effacer `slow_detection_count` ni les totaux bench. Le snapshot Fast porte `fast_suspect`, exclut `LOST` et inclut les états non confirmés; le bypass NCC est désactivé sur les masques suspects. Le détail d’intégration est rattaché au sous-lot L4.2 et aux points associés.
 - **ARB-15 — Slow vide et génération Fast (décision héritée, correspondance en annexe).** Un résultat Slow vide qui passe le contrôle de fraîcheur est un résultat frais: il compte pour la sortie du flou plein écran d’A1 et avance la génération globale `slow_generation`, invalidant les résultats Fast antérieurs. Il ne provoque pas de perte immédiate; les masques expirent selon l’échéance ARB-16 ou le garde-fou Slow-gap des états non confirmés. La règle `max_slow_age_s` reste applicable.
 - **ARB-16 — Échéance calculée (décision héritée, correspondance en annexe).** Calculer `expire_at = max(last_slow_frame_ts + lost_after_s, last_fast_frame_ts + fast_lost_after_s)` en omettant le terme Fast si `last_fast_frame_ts is None`; comparer directement `frame_ts >= expire_at`. L’échéance est recalculée à partir des champs stockés, sans état mutable dédié, et n’utilise pas `is_elapsed`. Pour les états non confirmés, la suppression et le garde-fou `unconfirmed_max_slow_gap_s` demeurent prioritaires. Appliquer la cohérence `lost_after_s <= fast_max_drift_s + fast_lost_after_s`.
+
+### Journal des décisions et points ouverts
+
+- **M1 — Temps métier (L1.1).** Tout le temps métier passe par `frame_ts`, l’horodatage de la frame d’origine. Les usages de `time.perf_counter()` pris au moment du traitement pour `last_seen_ts`/TTL (`tracker/registry.py`, `tracker/tracker.py` et `core/mask.py`) sont remplacés par `frame_ts`. `is_elapsed` ramène un écart négatif à 0 : la durée n’est pas écoulée (choix conservateur pour la confidentialité, flouter trop plutôt que pas assez). `is_elapsed` reste pure; un petit objet compteur thread-safe `negative_dt_total` est injecté dans registry et motion, et bench le lit; aucun état global.
+- **M2 — Identité d’événement Fast (L2.2).** Dès L2.2, Fast transmet le `frame_id` de la frame traitée; `force_lost` et les événements `CONFIRMED`/`LOST` émis par Fast ont un vrai `event_frame_id`. Ce code est temporaire et supprimé en L5.
+- **Reload à chaud.** Gelé jusqu’à L8.2; le gel est appliqué dans L1.1 via `main.py`. Aucun snapshot de configuration par cycle en L1.
+- **Points ouverts 2.x/3.x.** Les micro-contraintes sont différées au lot concerné, sans arbitrage anticipé : 2.1 (`dt_cap`) et 2.2 (contraintes A8 manquantes) au lot L1.2; 2.3 (correspondance des motifs `REMOVED`) au lot L4.2; 3.C (plafond `matchTemplate`) au lot L7.1; 3.D (taille du ring) et 3.E (copies de frames) au lot L7.2. Le point 3.A (proposition d’un `Event` pour Slow en L3.1) et le point 3.B (proposition de rendre `target_fps` obligatoire dans `RuntimeConfig`) restent des propositions, non décidées.
 
 ## 3. Ordre des lots
 
@@ -52,25 +59,25 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 ### L1 — Base de temps, RuntimeConfig complet et cohérence des paramètres
 
-**Points rattachés :** P05.2, A5.1, A5.2, A5.3, A8, A8.1, W2-c, W2-d, D2, P05.7.1, P09 (contrat RuntimeConfig et snapshot par cycle).
+**Points rattachés :** P05.2, A5.1, A5.2, A5.3, A8, A8.1, W2-c, W2-d, D2, P05.7.1, P09 (contrat RuntimeConfig; reload/snapshot par cycle gelés jusqu’à L8.2).
 
 **Sous-lots / commits :**
 
-- **L1.1** — P05.2, `core/timebase.py`, règles temporelles et audit complet.
-- **L1.2** — RuntimeConfig complète, validations, snapshot par cycle et valeurs ARB-7 (`dt_cap`, inégalité stricte, `target_fps=120`). Refus uniforme au démarrage/reload.
+- **L1.1** — P05.2, `core/timebase.py`, règles temporelles et audit complet; gel du reload à chaud via `main.py` jusqu’à L8.2.
+- **L1.2** — RuntimeConfig complète, validations et valeurs ARB-7 (`dt_cap`, inégalité stricte, `target_fps=120`); reload/snapshot par cycle gelés jusqu’à L8.2. Refus uniforme au démarrage/reload.
 
-**Périmètre / résultat :** Créer core/timebase.py avec is_elapsed et negative_dt_total; auditer exhaustivement les champs/horloges; intégrer toute RuntimeConfig dès cette livraison, y compris capture_gap_s et les six contraintes A8; publier le snapshot de configuration par cycle (contrat P09) sans attendre sa reconstruction coordonnée en L8. En L1.2 définir dt_cap=0.5 (valeur par défaut à calibrer (RuntimeConfig)), fast_lost_after_s > fast_max_drift_s strict et target_fps=120. Le point source D2 reste un identifiant de suivi distinct des arbitrages ARB-\*.
-**Fichiers touchés (références du document source) :** `tracker/registry.py`, `tracker/tracker.py`, `tracker/motion.py`, `bench/bench.py`, `tracker/models.py`, `config/config.yaml`, `capture/config.py`, `threads/capture_thread.py`, `capture/base.py`, `core/timebase.py`.
+**Périmètre / résultat :** Créer core/timebase.py avec is_elapsed et le compteur negative_dt_total; auditer exhaustivement les champs/horloges; intégrer toute RuntimeConfig dès cette livraison, y compris capture_gap_s et les six contraintes A8. Le rechargement à chaud est gelé via main.py en L1.1 jusqu’à L8.2; aucun snapshot de configuration par cycle n’est publié en L1. En L1.2 appliquer fast_lost_after_s > fast_max_drift_s strict et target_fps=120; la valeur dt_cap est différée au lot L1.2 (point 2.1). Le point source D2 reste un identifiant de suivi distinct des arbitrages ARB-\*.
+**Fichiers touchés (références du document source) :** `tracker/registry.py`, `tracker/tracker.py`, `tracker/motion.py`, `bench/bench.py`, `tracker/models.py`, `config/config.yaml`, `capture/config.py`, `threads/capture_thread.py`, `capture/base.py`, `core/timebase.py`, `main.py`, `core/mask.py`.
 **Dépendances :** P01/P03/W2-c/W2-d et configuration de capture déjà présentes; l’audit P05.2 précède toute règle/helper. RuntimeConfig doit porter les valeurs et contrôles intra-configuration; max_slow_age_s > capture_gap_s est contrôlé dans le même constructeur/assemblage RuntimeConfig (**post_init**) après agrégation des deux sources.
-**Checklist visuelle (écran / sortie observable) :** Capture, attente et cadence demeurent cohérentes; l’écran reste sur le dernier buffer déjà flouté en absence de frame. À configuration valide, l’application démarre et continue; valeurs invalides, dont max_slow_age_s <= capture_gap_s ou fast_lost_after_s <= fast_max_drift_s, sont refusées identiquement au démarrage et au reload, sans modifier la configuration active.
-**Risques / effets de bord :** Risque de déplacer l’autorité de capture existante (CaptureConfig); conserver la validation capture déjà décrite. Un contrôle incomplet peut rejeter une configuration valide ou publier un cycle hybride; pas de repli silencieux ni comparaison temporelle brute hors exception event_timeout_s.
+**Checklist visuelle (écran / sortie observable) :** Capture, attente et cadence demeurent cohérentes; l’écran reste sur le dernier buffer déjà flouté en absence de frame. Le temps métier, notamment `last_seen_ts`/TTL, utilise `frame_ts` de la frame d’origine; un écart négatif ramené à 0 n’expire pas le masque. Configuration valide : l’application démarre et continue; valeurs invalides, dont max_slow_age_s <= capture_gap_s ou fast_lost_after_s <= fast_max_drift_s, sont refusées au démarrage. Le reload à chaud reste gelé jusqu’à L8.2.
+**Risques / effets de bord :** Risque de déplacer l’autorité de capture existante (CaptureConfig); conserver la validation capture déjà décrite. Un contrôle incomplet peut rejeter une configuration valide; pas de repli silencieux ni comparaison temporelle brute hors exception event_timeout_s. Vérifier le gel du reload via `main.py`; `negative_dt_total` ne doit dépendre d’aucun état global.
 
 #### Spécifications bas niveau & invariants (référence d’implémentation) — L1 capture / configuration
 
 - **Contrat de source.** `GrabStatus` canonique : `OK`, `NO_NEW_FRAME`, `ERROR`, `CLOSED` (ne pas renommer `ERROR` en `TRANSIENT_ERROR`; ce dernier n’est pas le contrat source). `GrabResult` ne garantit `frame` et `captured_monotonic_ns` que pour `OK`; timestamp monotone pris au point de capture, immédiatement après récupération pour DXCam/cv2/MSS. Chaque backend intercepte ses exceptions et retourne `ERROR`; fermeture terminale distincte. Les statuts de l’attente A3 (`FRAME`, `TIMEOUT`, `STOPPED`) sont un autre enum.
 - **Sonde et tolérance.** Compter une capture seulement sur `OK`; `NO_NEW_FRAME` entraîne `sleep(0.005)` (5 ms; valeur par défaut à calibrer (RuntimeConfig)), sans avancer compteur ni erreur. `CLOSED` échoue/arrête immédiatement, sans nouvelle attente. `ERROR` incrémente le streak; `max_consecutive_errors = 30` (valeur par défaut à calibrer (RuntimeConfig); config injectée, validation `> 0`), arrêt à la trentième erreur consécutive avec `stop_reason=max_errors` et notification `STOPPED`; remise à zéro sur `OK`, inchangé sur `NO_NEW_FRAME`. Le thread de capture compte aussi les `NO_NEW_FRAME`, `ERROR`, `CLOSED`; un éventuel compteur succès ne compte que `OK`.
 - **Nuances backend à respecter.** WGC associe frame, timestamp et séquence sous le même verrou et signale `CLOSED`. DXCam peut ne pas produire une nouvelle frame et reste à mesurer. cv2/MSS peuvent rendre une image à chaque appel et surestimer le FPS; distinguer un flux fini arrivé à EOF d’une caméra live, sans ajouter mode fichier/`video_fps` sans contrat explicite. La whitelist actuelle est `("dxcam", "cv2", "mss", "wgc")`; aucun contrat GDI n’est établi ici. Le timestamp ne doit être ni pris avant l’acquisition ni remplacé par l’heure de traitement.
-- **RuntimeConfig.** Assembler CaptureConfig + TrackerConfig (dont `capture_gap_s`) avant validation croisée dans `RuntimeConfig.__post_init__`; notamment `max_slow_age_s > capture_gap_s`. Le même validateur et le même refus s’appliquent au démarrage et au reload; publication atomique d’un snapshot complet par cycle, jamais un cycle hybride. Conserver les contraintes ARB-7/ARB-16 et valeurs documentées; capture config demeure autorité de ses clés.
+- **RuntimeConfig.** Assembler CaptureConfig + TrackerConfig (dont `capture_gap_s`) avant validation croisée dans `RuntimeConfig.__post_init__`; notamment `max_slow_age_s > capture_gap_s`. Le même validateur et le même refus s’appliquent au démarrage et, lorsque le reload sera réactivé, au reload. Le reload à chaud et la publication d’un snapshot complet par cycle sont gelés jusqu’à L8.2; pas de snapshot par cycle en L1. Conserver les contraintes ARB-7/ARB-16 et valeurs documentées; capture config demeure autorité de ses clés.
 
 ### L2 — FrameContext et identité des événements
 
@@ -81,7 +88,7 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 - **L2.1** — FrameContext/champs temporels dédiés et A9 mécanique.
 - **L2.2** — `event_frame_id: int` obligatoire final; mise à jour de tous les appels dans le même commit.
 
-**Périmètre / résultat :** L2.1: consolider les noms \*\_frame_ts, last_seen_frame_ts dérivé, last_fast_frame_ts, lost_since_frame_ts, champs TypedDict et snap_wall_ts. L2.2: ajouter event_frame_id: int obligatoire, sans nullable/sentinelle, et modifier tous les appels emit_lifecycle/registry/transition dans le même commit. Les événements hors cycle (purge au reload, arrêt) réutilisent le contexte de la dernière frame traitée.
+**Périmètre / résultat :** L2.1: consolider les noms \*\_frame_ts, last_seen_frame_ts dérivé, last_fast_frame_ts, lost_since_frame_ts, champs TypedDict et snap_wall_ts. L2.2: ajouter event_frame_id: int obligatoire, sans nullable/sentinelle, modifier tous les appels emit_lifecycle/registry/transition dans le même commit et transmettre dès ce lot le `frame_id` traité par Fast; `force_lost` et les événements `CONFIRMED`/`LOST` émis par Fast reçoivent un vrai `event_frame_id`. Ce raccordement Fast est temporaire et sera supprimé en L5. Les événements hors cycle (purge au reload, arrêt) réutilisent le contexte de la dernière frame traitée.
 **Fichiers touchés (références du document source) :** `core/mask.py`, `tracker/tracker.py`, `tracker/registry.py`, `bench/lifecycle.py`, `bench/bench.py`, `bench/frame_dumper.py`, `core/bank.py`.
 **Dépendances :** L1; aucun sous-lot ne publie un contrat temporaire incomplet. L2.2 prépare L4 (tampon, dumper).
 **Checklist visuelle (écran / sortie observable) :** Dans les records lifecycle affichés/JSONL, event_frame_id est toujours un entier et désigne la frame de l’événement; last_detected_frame_id reste distinct. À l’arrêt ou purge hors cycle, les événements restent liés à la dernière frame réelle, jamais un sentinel/null.
@@ -104,7 +111,8 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 **Fichiers touchés (références du document source) :** `threads/detect_thread.py`, `tracker/tracker.py`, `tracker/associator.py`, `main.py`, `bench/bench.py`, `bench/lifecycle.py`, `bench/frame_dumper.py`.
 **Dépendances :** L2.2 (contrat final event_frame_id); transfert atomique existant A3; précède application Slow L4.
 **Checklist visuelle (écran / sortie observable) :** Frame/id/temps, zones et phash affichés se rapportent à la même capture; résultat frais ou ancien attribuable à son ID réel, jamais ID courant substitué.
-**Risques / effets de bord :** Éviter copies inutiles; frame source immuable. Une signature/empreinte de frame différente ou l’attribution de l’ID courant créerait association erronée.
+**Risques / effets de bord :** La politique de copies de frames est différée au lot L7.2 (point 3.E); frame source immuable. Une signature/empreinte de frame différente ou l’attribution de l’ID courant créerait association erronée.
+**Proposition 3.A (non décidée) :** introduire un `Event` pour Slow en L3.1.
 
 ### L4 — Application Slow, lifecycle et tampon atomique — observation A1
 
@@ -123,7 +131,7 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 #### Spécifications bas niveau & invariants (référence d’implémentation) — L4 lifecycle et tampon d’événements
 
-- **Nomenclature normative cible :** enum `LifecycleEvent` exactement six valeurs `CREATED`, `DETECTED`, `CONFIRMED`, `LOST`, `REVIVE`, `REMOVED` (et non les six noms supposés `UPDATED/SUSPECT/RECOVERED`; les noms source exacts prévalent). `REMOVED` est un événement, jamais un `MaskState`. Toute suppression émet un seul `REMOVED`, avec un motif correspondant à une et une seule des quatre causes sémantiques explicites : TTL d’un état non confirmé, garde-fou `unconfirmed_max_slow_gap_s`, purge d’un `LOST` expiré, éviction de capacité/priorité. La source fixe ces quatre causes mais ne prescrit pas de chaînes littérales; choisir des codes stables, par exemple `unconfirmed_ttl`, `unconfirmed_slow_gap`, `lost_expired`, `evicted_capacity`, et les employer uniformément dans JSONL/lecteurs. `manual_reset` et `superseded_merge` ne sont pas des raisons prescrites par la source. Ne pas conserver `EXPIRED`/`EVICTED` comme événements séparés.
+- **Nomenclature normative cible :** enum `LifecycleEvent` exactement six valeurs `CREATED`, `DETECTED`, `CONFIRMED`, `LOST`, `REVIVE`, `REMOVED` (et non les six noms supposés `UPDATED/SUSPECT/RECOVERED`; les noms source exacts prévalent). `REMOVED` est un événement, jamais un `MaskState`. Toute suppression émet un seul `REMOVED`, avec un motif correspondant à une et une seule des quatre causes sémantiques explicites : TTL d’un état non confirmé, garde-fou `unconfirmed_max_slow_gap_s`, purge d’un `LOST` expiré, éviction de capacité/priorité. La correspondance exacte de ces motifs est différée au lot L4.2 (point 2.3); ne pas figer de chaînes littérales avant ce lot. `manual_reset` et `superseded_merge` ne sont pas des raisons prescrites par la source. Ne pas conserver `EXPIRED`/`EVICTED` comme événements séparés.
 - **Ordre et tampon.** Conserver l’ordre déterministe d’émission des transitions pour un masque dans un tick (ex. `CREATED` puis `CONFIRMED` si confirmation immédiate). Remplacer l’indexation par `mask_id` par une FIFO bornée `max_events = 1024` (valeur par défaut à calibrer (RuntimeConfig)), protégée par `_probe_lock`; au-delà, drop explicite et incrément de `events_dropped_total`. `drain()` est l’unique vidage atomique; le même lot drainé est transmis au JSONL et au Dumper, sans second lecteur/drain. `snapshot_events() -> None` quand vide; alors `push_events()` n’écrit rien et ne crée aucun fichier vide.
 - **Règles lifecycle conservées par ARB-14.** Slow accepté seul retire `fast_suspect`; Fast ne confirme/réactive jamais; états `PENDING`, `TENTATIVE`, `CONFIRMED`, `LOST` et `REMOVED` événement restent distincts. `PENDING` jamais flouté; seule détection Slow atteint `confirm_after`; `fast_lost_report` suspecte les états non confirmés sans les faire passer `LOST`, mais un confirmé passe `LOST`. Une montée d’état remet à zéro streak/miss Fast sans effacer les compteurs Slow/bench.
 
@@ -145,7 +153,7 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 - Fast est un proposeur : résultat typé, vue snapshot immuable/détachée (copier notamment `template`; pas de mutation imbriquée par le worker), rapports `fast_lost_report` inclus. `registry` est absent du worker Fast; `main` est l’unique écrivain des masques/registry et applique les résultats selon génération, ordre Slow/Fast et gardes. Conserver la priorité `FAST_LOST_REPORT` dans l’accumulateur jusqu’à lecture main même si un `UPDATED` survient ensuite; un résultat pour un masque purgé est ignoré.
 - Séparer les verrous Fast et Slow : aucun chemin ne garde un verrou d’un worker en attendant l’autre; pas de cycle d’acquisition croisée. Le verrou critique protège uniquement le transfert/snapshot mutable nécessaire et la cohérence des états; aucune I/O, attente, `vcam.send()`, traitement OCR/NCC ni copie lourde d’image sous verrou. Capture publie un slot atomique (frame/id/timestamp), puis les consommateurs travaillent hors verrou sur une référence immuable (`writeable=False`). Vérifier la contention par test concurrent; ne pas optimiser la sémantique des compteurs avant profilage.
-- **RuntimeConfig/P09.** Un snapshot de config versionné est acquis à la frontière de cycle, puis utilisé dans `_build_params`, Tracker/Registry/Associator et Fast pour tout ce cycle. Quand la version change, reconstruire les objets détenteurs de manière coordonnée avant publication, avec writer unique; les paramètres « nouveaux masques seulement » ne modifient pas rétroactivement les masques existants. Validation post-agrégation identique démarrage/reload (cf. L1).
+- **RuntimeConfig/P09.** Le snapshot de config versionné à la frontière de cycle et le reload à chaud sont gelés jusqu’à L8.2; aucun snapshot de config par cycle n’est publié en L1. En L8.2, lors de la réactivation, utiliser le snapshot dans `_build_params`, Tracker/Registry/Associator et Fast pour tout le cycle; quand la version change, reconstruire les objets détenteurs de manière coordonnée avant publication, avec writer unique. Les paramètres « nouveaux masques seulement » ne modifient pas rétroactivement les masques existants. Validation post-agrégation identique au démarrage et au reload réactivé (cf. L1).
 
 ### L6 — Flou de sûreté au timeout Slow et activation stricte
 
@@ -165,11 +173,11 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 - **Vérité et ancres.** L’ancre Slow (`last_detected_rect`) reste vérité persistée. Position Fast n’est admissible que si l’ancre Fast appartient à la génération Slow globale courante; après un Slow, l’ancre est Slow. Taille de l’ancre toujours Slow; extrapolation jamais rétrécissante. Zone morte comparée à l’ancre Slow, jamais à `display_rect`. `display_rect` est une projection dérivée du tick; il ne rétroagit jamais sur l’état.
 - **Ordre mathématique strict dans le tick :** `projection → croissance suspecte → cap → floor → clamp écran`. Projeter l’ancre en flottants; conserver une taille au moins celle de l’ancre. La croissance suit la formule `suspect_growth_k × max(|v|, |v_f|) × dt`, vitesse Fast `v_f` figée à l’entrée en suspicion; sa valeur aberrante ne déplace pas le masque (centre suit `vx/vy` Slow). Le plafond ne limite que la croissance : taille finale bornée par `max(projetée, ancre × suspect_max_scale)`, donc projection non rognée. Appliquer ensuite `min_mask_size = 10` (floor tracker/masque; valeur par défaut à calibrer (RuntimeConfig)); les planchers détecteur restent `min_width = 30`, `min_height = 10` (valeurs par défaut à calibrer (RuntimeConfig)). Enfin clamp écran : décaler puis rogner, aucun x/y négatif ni débordement; coordonnées négatives/hors-cadre sont conservées jusqu’à cette étape finale, non clampées avant croissance/floor.
-- **Valeurs de référence à adapter/calibrer :** `suspect_max_scale = 2.0`, gain `suspect_growth_k`, `dt_cap = 0.5` (valeurs par défaut à calibrer (RuntimeConfig)); seuls les paramètres explicitement dits calibrables le restent. Arrondi flottant unique vers l’extérieur à la fin (floor x0/y0, ceil x1/y1). Garde-fous : croissance/plafond ne peuvent écraser mutuellement boîte projetée et ancre; dimensions non dégénérées après clamp; compteur `motion_size_capped_total`, `motion_size_floor_total`. Désactiver le bypass NCC sur masque suspect (ARB-12) : appeler `matchTemplate` pour chaque masque suspect à chaque tick.
+- **Valeurs de référence à adapter/calibrer :** `suspect_max_scale = 2.0`, gain `suspect_growth_k`, `dt_cap` (valeur à arbitrer au lot L1.2, point 2.1); seuls les paramètres explicitement dits calibrables le restent. Arrondi flottant unique vers l’extérieur à la fin (floor x0/y0, ceil x1/y1). Garde-fous : croissance/plafond ne peuvent écraser mutuellement boîte projetée et ancre; dimensions non dégénérées après clamp; compteur `motion_size_capped_total`, `motion_size_floor_total`. Désactiver le bypass NCC sur masque suspect (ARB-12) : appeler `matchTemplate` pour chaque masque suspect à chaque tick.
 
 #### Spécifications bas niveau & invariants (référence d’implémentation) — L7 ring et Dumper
 
-- `FrameDumperConfig` : `ring_duration_s = 3.0`, `ring_max_frames = 256`, `queue_maxsize = 256`, `tail_frames >= 0`, `shutdown_drain_timeout_s = 2.0` (valeurs par défaut à calibrer (RuntimeConfig/configuration dumper)); valider les seuls champs propres au dumper ici. La contrainte croisée `queue_maxsize >= ring_max_frames` est vérifiée uniquement dans `RuntimeConfig.__post_init__`, après agrégation, avec le même refus au démarrage et au reload. Le ring évince selon timestamps de capture et `is_elapsed(cur_frame_ts, frame_ts, ring_duration_s)`, avec plafond mémoire dur. Partager la frame source immuable par référence, sans copie systématique.
+- `FrameDumperConfig` : `ring_duration_s = 3.0`, `ring_max_frames` (taille à arbitrer au lot L7.2, point 3.D), `queue_maxsize = 256`, `tail_frames >= 0`, `shutdown_drain_timeout_s = 2.0` (valeurs par défaut à calibrer (RuntimeConfig/configuration dumper)); valider les seuls champs propres au dumper ici. La contrainte croisée `queue_maxsize >= ring_max_frames` est vérifiée uniquement dans `RuntimeConfig.__post_init__`, après agrégation, avec le même refus au démarrage et au reload. Le ring évince selon timestamps de capture et `is_elapsed(cur_frame_ts, frame_ts, ring_duration_s)`, avec plafond mémoire dur. La politique de copies de frames est différée au lot L7.2 (point 3.E).
 - L’événement demande la frame exactement `event_frame_id`; si déjà évincée, émettre warning et incrémenter `ring_miss_total`, jamais substituer la dernière frame. Pre-roll/post-roll sélectionnent les frames dans leur fenêtre et une requête future reste en attente jusqu’à l’arrivée de sa frame cible; elle expire après `ring_duration_s` si la cible n’arrive pas. Dédupliquer les tails chevauchants via `_seen`; purger les ID strictement inférieurs au plus ancien `frame_id` encore présent dans le ring.
 - Arrêt : drain borné à `shutdown_drain_timeout_s`; traiter explicitement l’échec du `queue.put` de sentinelle quand la file est pleine (signaler, vider/fermer ou chemin de repli et libérer le worker) sans blocage ni deadlock; jamais supposer la place disponible.
 
@@ -201,12 +209,12 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 **Sous-lots / commits :**
 
 - **L8.1** — Pool triple P06 et propriété de buffer.
-- **L8.2** — Après P07, reconstruction coordonnée des objets détenteurs de RuntimeConfig lors d’un reload concurrent (contrat et snapshot établis en L1).
+- **L8.2** — Après P07, réactivation du reload à chaud et reconstruction coordonnée des objets détenteurs de RuntimeConfig; le contrat RuntimeConfig est établi en L1 et le snapshot par cycle est livré ici.
 - **L8.3** — P08/P08.1, compteurs et recettes runtime/non-régression.
 
-**Périmètre / résultat :** Terminer P06: pool triple, propriété exclusive jusqu’au retour send et arrêt/drop. Pour L8.2, reconstruire de manière coordonnée, après P07, les objets détenteurs lors d’un reload; le contrat RuntimeConfig complet et le snapshot cohérent par cycle ont été livrés en L1, il ne s’agit pas d’intégrer P09 à nouveau. Mesurer P08/P08.1 après P05-P07, sans prétendre à un gain préalable; faire les recettes runtime/images qui rendent vérifiables P02.2 et P03.4. Vérifier l’ensemble des compteurs P05.4.
+**Périmètre / résultat :** Terminer P06: pool triple, propriété exclusive jusqu’au retour send et arrêt/drop. Le reload à chaud reste gelé jusqu’à L8.2; aucun snapshot de configuration par cycle n’est publié en L1. Pour L8.2, réactiver le reload et reconstruire de manière coordonnée, après P07, les objets détenteurs, avec publication du snapshot cohérent par cycle (P09). Mesurer P08/P08.1 après P05-P07, sans prétendre à un gain préalable; faire les recettes runtime/images qui rendent vérifiables P02.2 et P03.4. Vérifier l’ensemble des compteurs P05.4.
 **Fichiers touchés (références du document source) :** `detection/mask.py`, `capture/selector.py`, `capture/config.py`, `bench/bench.py`, `tracker/motion.py`, `threads/send_thread.py`, `threads/detect_thread.py`, `detection/detect.py`, `config/config.py`, `tracker/tracker.py`, `threads/fast_track_thread.py`, `main.py`, `core/blur.py`, `tracker/models.py`.
-**Dépendances :** L1 RuntimeConfig complète et snapshot par cycle; L4-L7 intégrés; P07/L5 préalable à la reconstruction coordonnée (P09); P06 positionné ici par ARB-8.
+**Dépendances :** RuntimeConfig complète et validations de L1; reload/snapshot par cycle gelés jusqu’à L8.2; L4-L7 intégrés; P07/L5 préalable à la reconstruction coordonnée (P09); P06 positionné ici par ARB-8.
 **Checklist visuelle (écran / sortie observable) :** Sous send artificiellement lent, image du buffer en cours reste stable; détection/associations/états/frame floutée cohérents dans un scénario de test, contrôle visuel; aucun cycle config hybride pendant reload; profilage et recette s’exécutent sur scènes spécifiées.
 **Risques / effets de bord :** Le pool triple consomme mémoire additionnelle et doit respecter la rétention PyVirtualCam/OBS. Ne pas optimiser sans profil. Les statuts Non vérifiable de P02.2/P03.4 ne changent qu’après preuve runtime explicitement observée.
 
@@ -217,18 +225,19 @@ Pour chacun, la checklist visuelle est le critère de clôture; chaque commit do
 ### L1.1
 
 **Points :** P05.2, A5.1, A5.2, A5.3.
-**Fichiers :** tracker/registry.py, tracker/tracker.py, tracker/motion.py, bench/bench.py, core/timebase.py.
+**Fichiers :** tracker/registry.py, tracker/tracker.py, tracker/motion.py, bench/bench.py, core/timebase.py, main.py, core/mask.py.
 **Dépendances :** P01/P03/W2 validés; inventaire total préalable.
-**Checklist visuelle :** Capture sans frame: sortie inchangée; expirations temporelles visibles suivent helper et compteur d’écarts négatifs.
-**Risques / effets :** Risque d’horloge mixte; exception documentée event_timeout_s seulement.
+**Contrat :** Tout le temps métier passe par `frame_ts`, horodatage de la frame d’origine. Les usages de `time.perf_counter()` pris au moment du traitement pour `last_seen_ts`/TTL dans `tracker/registry.py`, `tracker/tracker.py` et `core/mask.py` sont remplacés par `frame_ts`. `is_elapsed` ramène un écart négatif à 0 : la durée n’est pas écoulée, par choix sûr pour la confidentialité (flouter trop plutôt que pas assez). `is_elapsed` est pure; un petit objet compteur thread-safe `negative_dt_total` est injecté dans registry et motion, et bench le lit; aucun état global. Le reload à chaud reste gelé jusqu’à L8.2, gel appliqué ici via `main.py`; pas de snapshot de configuration par cycle en L1.
+**Checklist visuelle :** Capture sans frame: sortie inchangée; expirations temporelles visibles suivent `frame_ts`, `is_elapsed` et le compteur d’écarts négatifs.
+**Risques / effets :** Risque d’horloge mixte; exception documentée event_timeout_s seulement. Vérifier que le compteur thread-safe est injecté sans état global.
 
 ### L1.2
 
 **Points :** A8, A8.1, W2-c, W2-d, D2, P05.7.1.
 **Fichiers :** tracker/models.py, config/config.yaml, capture/config.py, threads/capture_thread.py.
 **Dépendances :** L1.1; assembler CaptureConfig + TrackerConfig avant validation cross-config.
-**Checklist visuelle :** Configuration bonne démarre/reload; config interdite est refusée pareil sans bascule d’état. Cadence target_fps=120 conservée.
-**Risques / effets :** Valeurs dt_cap à recalibrer; éviter divergence runtime/démarrage.
+**Checklist visuelle :** Configuration bonne démarre; config interdite est refusée pareil sans bascule d’état. Le reload à chaud reste gelé jusqu’à L8.2. Cadence target_fps=120 conservée.
+**Risques / effets :** Valeur de `dt_cap` différée au lot L1.2 (point 2.1); contraintes A8 manquantes différées au lot L1.2 (point 2.2); éviter divergence runtime/démarrage. La proposition 3.B (`target_fps` obligatoire dans RuntimeConfig) reste non décidée.
 
 ### L2.1
 
@@ -242,9 +251,9 @@ Pour chacun, la checklist visuelle est le critère de clôture; chaque commit do
 
 **Points :** P05.7.5.
 **Fichiers :** bench/lifecycle.py, bench/bench.py, bench/frame_dumper.py, tracker/registry.py, core/mask.py, main.py, threads/fast_track_thread.py.
-**Dépendances :** L2.1; contrat définitif sans nullable; inclure tous les appels emit_lifecycle dans ce commit.
-**Checklist visuelle :** Chaque record a un event_frame_id entier exact, y compris événements hors cycle basés sur dernière frame traitée; jamais sentinel.
-**Risques / effets :** Signature interrompue si un appel reste ancien; l’ID événement reste distinct de la provenance de détection traitée en L3.1.
+**Dépendances :** L2.1; contrat définitif sans nullable; inclure tous les appels emit_lifecycle dans ce commit. Le frame_id Fast assure temporairement l’ID des événements `force_lost`, `CONFIRMED` et `LOST`; suppression de ce raccordement temporaire en L5.
+**Checklist visuelle :** Chaque record a un event_frame_id entier exact, y compris événements hors cycle basés sur dernière frame traitée; les événements Fast utilisent le frame_id réellement traité; jamais sentinel.
+**Risques / effets :** Signature interrompue si un appel reste ancien; l’ID événement reste distinct de la provenance de détection traitée en L3.1; le code Fast temporaire doit être supprimé en L5.
 
 ### L3.1
 
@@ -276,7 +285,7 @@ Pour chacun, la checklist visuelle est le critère de clôture; chaque commit do
 **Points :** ARB-16, ARB-14, P5-9, P5-1…P5-9, P05.3.6/.9, P05.7.6/.8, P05.7.6a, P05.7.8a.
 **Fichiers :** main.py, tracker/registry.py, tracker/models.py, core/mask.py, bench/bench.py, bench/lifecycle.py, bench/frame_dumper.py, bench/jsonl_writer.py.
 **Dépendances :** L4.1, L5.1, L2.2; event_frame_id final obligatoire; Fast proposeur et `main` écrivain unique.
-**Checklist visuelle :** Expiration suit `expire_at`; transitions lifecycle cohérentes avec les rapports Fast déjà appliqués par `main`; FIFO garde CREATED+CONFIRMED; REMOVED unique avec raisons visibles; frame dumper exacte.
+**Checklist visuelle :** Expiration suit `expire_at`; transitions lifecycle cohérentes avec les rapports Fast déjà appliqués par `main`; FIFO garde CREATED+CONFIRMED; REMOVED unique avec raisons visibles (correspondance des motifs différée à L4.2, point 2.3); frame dumper exacte.
 **Risques / effets :** États de confidentialité et saturation événements; abandon compté, aucune perte silencieuse.
 
 ### L6.1
@@ -293,14 +302,14 @@ Pour chacun, la checklist visuelle est le critère de clôture; chaque commit do
 **Fichiers :** core/mask.py, tracker/motion.py, tracker/associator.py, config/config.yaml.
 **Dépendances :** L4.2 cycle de vie et L5 Fast; A10 génération en place.
 **Checklist visuelle :** Rectangle d’affichage stable, contenu écran; la taille d’ancre ne rétrécit pas; recalibrage après changement géométrie.
-**Risques / effets :** Croissance, clamp et arrondi à valider visuellement; valeurs calibrables du source conservées.
+**Risques / effets :** Croissance, clamp et arrondi à valider visuellement; plafond `matchTemplate` différé à L7.1 (point 3.C); valeur de `dt_cap` différée à L1.2 (point 2.1).
 
 ### L7.2
 
 **Points :** P05.7.2, P05.7.3, P05.7.4, P05.7.7.
 **Fichiers :** capture/selector.py, threads/capture_thread.py, bench/frame_dumper.py, config/config.yaml, bench/jsonl_writer.py.
 **Dépendances :** L1 timebase, L2.2 event_frame_id, L4.2 drain/REMOVED.
-**Checklist visuelle :** Ring temporel retient durée; event frame exact ou miss explicite; tail futurs sans doublons; shutdown dans délai défini.
+**Checklist visuelle :** Ring temporel retient durée; event frame exact ou miss explicite; tail futurs sans doublons; shutdown dans délai défini. Taille du ring (point 3.D) et copies de frames (point 3.E) différées à L7.2, sans arbitrage dans ce plan.
 **Risques / effets :** Mémoire bornée par capacités; perte enqueue comptabilisée par mode.
 
 ### L8.1
@@ -315,8 +324,8 @@ Pour chacun, la checklist visuelle est le critère de clôture; chaque commit do
 
 **Points :** P09 (reconstruction coordonnée après P07; contrat/snapshot en L1).
 **Fichiers :** detection/detect.py, config/config.py, tracker/models.py, tracker/tracker.py, threads/fast_track_thread.py, tracker/registry.py.
-**Dépendances :** Contrat et snapshot par cycle livrés en L1; Fast snapshot isolé L5/P07; reconstruction coordonnée après P07.
-**Checklist visuelle :** Après reconstruction coordonnée des objets, reload pendant détection n’affiche aucun mélange de versions; masques existants gardent leurs paramètres.
+**Dépendances :** RuntimeConfig et validations livrées en L1; reload/snapshot par cycle gelés jusqu’à ce lot; Fast snapshot isolé L5/P07; reconstruction coordonnée après P07.
+**Checklist visuelle :** Après reconstruction coordonnée des objets et dégel du reload, reload pendant détection n’affiche aucun mélange de versions; masques existants gardent leurs paramètres.
 **Risques / effets :** Reconstruction coordonnée des objets et threads peut perturber cycle actif.
 
 #### Gate d’intégration — scénarios opérationnels complémentaires
@@ -396,7 +405,7 @@ Repères effectivement achevés ou déclarés validés dans la source. Les réf�
 
 ### Points affectés à L1
 
-Base de temps et contrat complet de configuration. Points: P05.2, A5.1/A5.2/A5.3, A8/A8.1, P05.7.1, W2-c/W2-d, point source D2 (target_fps), P09 (contrat RuntimeConfig et snapshot complet par cycle; reconstruction coordonnée après P07 en L8.2).
+Base de temps et contrat complet de configuration. Points: P05.2, A5.1/A5.2/A5.3, A8/A8.1, P05.7.1, W2-c/W2-d, point source D2 (target_fps), P09 (contrat RuntimeConfig en L1; reload et snapshot complet par cycle gelés jusqu’à L8.2, reconstruction coordonnée après P07).
 
 - **P05.2 — statut : Non conforme** (avancement source : à faire; décision source : décidé).
   - **Références de code / preuve source :** tracker/registry.py:MaskRegistry.tick_and_expire, L92–120; tracker/tracker.py:Tracker.apply_slow_detections/apply_fast_detections/tick, L33–43, 112–121, 163–183; tracker/motion.py, L32–202 — Pas d’inventaire/consignation dans les livrables. Les sources gardent plusieurs champs mélangés et comparaisons brutes, dont TTL ts-mask.last_seen_ts et fallback temporels, incompatibles avec un audit achevé et les contrats A1/A5.
@@ -574,7 +583,7 @@ Géométrie P3/P4 et compléments dumper/ring après contrats et event_frame_id 
 
 ### Points affectés à L8
 
-P06, P08/P08.1, reconstruction coordonnée des objets P09 après P07, instrumentation P05.4; fermeture des validations de P02.2/P03.4 au vu des preuves requises. Le contrat RuntimeConfig et le snapshot complet par cycle de P09 sont en L1; L8.2 réalise seulement la reconstruction coordonnée restante. P06 est volontairement déplacé ici.
+P06, P08/P08.1, réactivation du reload et reconstruction coordonnée des objets P09 après P07, instrumentation P05.4; fermeture des validations de P02.2/P03.4 au vu des preuves requises. Le contrat RuntimeConfig et ses validations sont en L1; le reload à chaud et le snapshot complet par cycle restent gelés jusqu’à L8.2. P06 est volontairement déplacé ici.
 
 - **P02.2 — statut : Non vérifiable** (avancement source : bloqué; décision source : décidé).
   - **Références de code / preuve source :** detection/mask.py, L8–81; détection du rapport de test fourni — Les chemins de consommation sont visibles, mais aucune exécution runtime ni jeu d’images n’est fourni; les tests ne sont pas exécutés dans cet audit.
