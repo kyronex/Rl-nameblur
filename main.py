@@ -50,7 +50,8 @@ def main(hooks=None):
     SCREEN_HEIGHT = cfg.get("screen.height")
     CAPTURE_FPS   = cfg.get("screen.capture_fps")
     VCAM_FPS      = cfg.get("screen.vcam_fps")
-    cfg.start_watcher()
+    # Hot reload intentionally frozen until L8.2 (Global_Bug.md).
+    # cfg.start_watcher()
 
     # ═══════════════════════════════════════════════════════
     #  RÉSOLUTION SOURCE CAPTURE                            ← AJOUT Phase 6
@@ -140,10 +141,10 @@ def main(hooks=None):
                     continue
 
                 fps_frame_count += 1
-                tracker.maybe_reload()
-                if fast_tracker is not None:
-                    fast_tracker.maybe_reload()
-                now = time.perf_counter()
+                # Hot reload remains disabled until L8.2 (Global_Bug.md).
+                #tracker.maybe_reload()
+                #    if fast_tracker is not None:
+                #        fast_tracker.maybe_reload()
 
                 with bench.timer("main_loop_ms"):
                     # ── 2. Nouvelle frame → distribuer aux threads ──
@@ -195,7 +196,7 @@ def main(hooks=None):
                                 updated_uids |= matched
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):
-                        confirmed_masks = tracker.tick(now, updated_uids, last_detected_frame_ts)
+                        confirmed_masks = tracker.tick(frame_ts, updated_uids, frame_ts)
 
                     # ── 4bis. Bank (observation passive) ──
                     bank.add_observation(

@@ -7,14 +7,18 @@ from core.mask import Mask, MaskState
 from tracker.models import TrackerConfig
 from bench import bench
 from bench.lifecycle import LifecycleEvent
+from core.timebase import MissingTimestampCounter, NegativeDtCounter, is_elapsed
 
 log = logging.getLogger("tracker.registry")
 
 class MaskRegistry:
-    def __init__(self, config: TrackerConfig):
+    def __init__(self, config: TrackerConfig, negative_dt_counter: NegativeDtCounter = None, missing_ts_counter: MissingTimestampCounter = None):
         self._masks: Dict[int, Mask] = {}
         self._next_uid: int = 0
         self.cfg = config
+        self.negative_dt_counter = negative_dt_counter or NegativeDtCounter()
+        self.missing_ts_counter = missing_ts_counter or MissingTimestampCounter()
+        self._missing_ts_warning_emitted = False
         self._lock = threading.Lock()
 
     # ── accès ─────────────────────────────────────────────
@@ -96,10 +100,17 @@ class MaskRegistry:
           - mask LOST depuis > expire_after_lost_s        → purge
         """
         with self._lock:
+            if ts is None:
+                self.missing_ts_counter.increment()
+                bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                if not self._missing_ts_warning_emitted:
+                    log.warning("[MaskRegistry.tick_and_expire] frame_ts absent; cycle ignoré (masques conservés)")
+                    self._missing_ts_warning_emitted = True
+                return []
+            if detected_frame_ts is None:
+                detected_frame_ts = ts
             if updated_uids is None:
                 updated_uids = set()
-            if detected_frame_ts is None:
-                detected_frame_ts = ts   # fallback
             expired: List[Mask] = []
             expire_after_lost_s = self.cfg.expire_after_lost_s
             for mask in list(self._masks.values()):
@@ -108,13 +119,17 @@ class MaskRegistry:
                 if not is_matched_this_tick:
                     # Transition vers LOST si hors-vue depuis trop longtemps
                     if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
-                        if (ts - mask.last_seen_ts) >= mask.lost_after_s:
+                        if ts < mask.last_seen_ts:
+                            self.negative_dt_counter.increment()
+                        if is_elapsed(ts, mask.last_seen_ts, mask.lost_after_s):
                             mask.transition("missing", ts, detected_frame_ts=detected_frame_ts)
                             bench.count("registry_lost_total")
 
                 # Purge des LOST trop vieux (qu'ils aient été ré-évalués ce tick ou non)
                 if mask.state == MaskState.LOST and mask.lost_since_ts is not None:
-                    if (ts - mask.lost_since_ts) >= expire_after_lost_s:
+                    if ts < mask.lost_since_ts:
+                        self.negative_dt_counter.increment()
+                    if is_elapsed(ts, mask.lost_since_ts, expire_after_lost_s):
                         expired.append(mask)
                         del self._masks[mask.uid]
                         bench.count("registry_expire_total")

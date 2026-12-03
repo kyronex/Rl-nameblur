@@ -140,6 +140,14 @@ class BenchRegistry:
         with self._probe_lock:
             return self._counters.get(name, 0)
 
+    def read_negative_dt_total(self) -> int:
+        """Read the latest tracker-published cumulative negative-dt total."""
+        return int(self.read_gauge("negative_dt_total") or 0)
+
+    def read_missing_ts_total(self) -> int:
+        """Read the latest tracker-published cumulative missing-timestamp total."""
+        return int(self.read_gauge("missing_ts_total") or 0)
+
     def gauge(self, name: str, value: float):
         """Valeur instantanée écrasante + historisation."""
         if not self._enabled:
@@ -221,6 +229,7 @@ class BenchRegistry:
         except Exception:
             mask_id = int(mask) if mask is not None else 0
 
+        # Diagnostic wall-independent monotonic event stamp (exception to frame_ts); revisit in L2.2.
         event_ts    = time.perf_counter()
         state       = getattr(mask, "state", None)
         state_val   = getattr(state, "name", str(state)) if state is not None else ""
@@ -361,7 +370,6 @@ class BenchRegistry:
                 for name, value in self._gauges.items()
                 if not self._is_fast_probe(name)
             }
-
             # Vidage buffers
             self._frame_probes.clear()
             self._frame_counts.clear()

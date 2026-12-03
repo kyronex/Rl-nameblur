@@ -3,8 +3,8 @@
 Orchestrateur principal du tracking.
 """
 
-import time
 import logging
+import threading
 import numpy as np
 from config import cfg as _global_cfg
 from tracker.models import TrackerConfig, Detection
@@ -15,14 +15,19 @@ from tracker.hasher import compute_phash
 from core.mask import MaskState
 from bench.bench             import bench
 from bench.lifecycle import LifecycleEvent
+from core.timebase import MissingTimestampCounter, NegativeDtCounter
 
 log = logging.getLogger("tracker.tracker")
 
 class Tracker:
 
-    def __init__(self, config: TrackerConfig = None):
+    def __init__(self, config: TrackerConfig = None, negative_dt_counter: NegativeDtCounter = None, missing_ts_counter: MissingTimestampCounter = None):
         self.cfg = config or TrackerConfig()
-        self.registry = MaskRegistry(self.cfg)
+        self.negative_dt_counter = negative_dt_counter or NegativeDtCounter()
+        self.missing_ts_counter = missing_ts_counter or MissingTimestampCounter()
+        self._missing_ts_log_lock = threading.Lock()
+        self._missing_ts_warning_emitted = False
+        self.registry = MaskRegistry(self.cfg, self.negative_dt_counter, self.missing_ts_counter)
         self.associator = Associator(self.cfg)
         self._cfg_version = _global_cfg.version
 
@@ -30,7 +35,7 @@ class Tracker:
     #  API PUBLIQUE
     # ───────────────────────────────────────────────
 
-    def apply_slow_detections(self, frame: np.ndarray, detections: list,detected_frame_ts: float) -> tuple:
+    def apply_slow_detections(self, frame: np.ndarray, detections: list,detected_frame_ts: float = None) -> tuple:
         """
         Applique une vague de détections SLOW.
         Calcule le phash, met à jour les masks matchés et crée les nouveaux masks.
@@ -38,9 +43,9 @@ class Tracker:
         """
         with bench.timer("tracker_apply_slow_detections_ms"):
             if detected_frame_ts is None:
-                detected_frame_ts = time.perf_counter()
-                log.warning("[Tracker.apply_slow_detections] detected_frame_ts fallback hit")
-            ts = time.perf_counter()
+                self._skip_missing_frame_ts("apply_slow_detections")
+                return set(), set()
+            ts = detected_frame_ts
             H, W = frame.shape[:2]
             bench.count("tracker_detections_in", len(detections))
             # ── 1. Detection objects + phash ──
@@ -76,7 +81,7 @@ class Tracker:
             for det_idx, mask_idx in matches:
                 mask = active[mask_idx]
                 det = det_objects[det_idx]
-                apply_detection(mask, det.rect, ts, det.source, self.cfg)
+                apply_detection(mask, det.rect, ts, det.source, self.cfg, negative_dt_counter=self.negative_dt_counter)
                 if det.phash is not None:
                     mask.hash_history.append(det.phash)
                 mask.confidence = det.confidence
@@ -115,7 +120,8 @@ class Tracker:
         """
         with bench.timer("tracker_apply_fast_detections_ms"):
             if fast_ts is None:
-                fast_ts = time.perf_counter()
+                self._skip_missing_frame_ts("apply_fast_detections")
+                return set()
             if detected_frame_ts is None:
                 detected_frame_ts = fast_ts   # fast_ts est déjà un frame_ts
                 log.warning("[Tracker.apply_fast_detections] detected_frame_ts fallback hit - propagation gap")
@@ -130,9 +136,12 @@ class Tracker:
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
                 drift = fast_ts - mask.last_slow_ts if mask.last_slow_ts > 0 else float('inf')
-                if drift > self.cfg.fast_max_drift_s:
+                if drift < 0.0:
+                    self.negative_dt_counter.increment()
+                elapsed_drift = max(0.0, drift)
+                if elapsed_drift > self.cfg.fast_max_drift_s:
                     drift_skipped += 1
-                    drift_max_seen = max(drift_max_seen, drift if drift != float('inf') else 0)
+                    drift_max_seen = max(drift_max_seen, elapsed_drift if drift != float('inf') else 0)
                     continue
                 # Clamp identique à apply_detections
                 x, y, w, h = (int(v) for v in rect)
@@ -142,7 +151,7 @@ class Tracker:
                 h = max(1, min(h, H - y))
                 clamped_rect = (x, y, w, h)
                 # Pipeline de mutation strictement aligné sur la branche `matched` de apply_detections (source="fast" → skip phash, pas de template/scores)
-                apply_detection(mask, clamped_rect, fast_ts, "fast", self.cfg, vx_f=vx_f, vy_f=vy_f)
+                apply_detection(mask, clamped_rect, fast_ts, "fast", self.cfg, vx_f=vx_f, vy_f=vy_f, negative_dt_counter=self.negative_dt_counter)
                 bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, reason="fast_detections")
                 self.registry.mark_matched(mask.uid, ts=fast_ts,detected_frame_ts=detected_frame_ts,source="fast")
                 matched_uids.add(mask.uid)
@@ -167,10 +176,12 @@ class Tracker:
         """
         with bench.timer("tracker_tick_ms"):
             if ts is None:
-                ts = time.perf_counter()
+                if detected_frame_ts is None:
+                    self._skip_missing_frame_ts("tick")
+                    return [m for m in self.registry.masks if m.state == MaskState.CONFIRMED]
+                ts = detected_frame_ts
             if detected_frame_ts is None:
-                detected_frame_ts = ts   # fallback : on n'a pas de frame_ts ce tick
-                log.warning("[Tracker.tick] detected_frame_ts fallback hit - propagation gap")
+                detected_frame_ts = ts
             if updated_uids is None:
                 updated_uids = set()
             # predict pour les non-matchés cette frame
@@ -179,8 +190,10 @@ class Tracker:
                     continue
                 if mask.state == MaskState.LOST:
                     continue
-                predict_position(mask, ts, self.cfg.screen_w, self.cfg.screen_h, self.cfg)
+                predict_position(mask, ts, self.cfg.screen_w, self.cfg.screen_h, self.cfg, self.negative_dt_counter)
             expired = self.registry.tick_and_expire(ts, updated_uids=updated_uids,detected_frame_ts=detected_frame_ts)
+            bench.gauge("negative_dt_total", self.negative_dt_counter.total)
+            bench.gauge("missing_ts_total", self.missing_ts_counter.total)
 
             # Comptage unique post-purge (fusionne return + instrumentation)
             confirmed = []
@@ -201,6 +214,15 @@ class Tracker:
             bench.gauge("tracker_masks_total", n_confirmed + n_pending + n_lost)
 
             return confirmed
+
+    def _skip_missing_frame_ts(self, operation: str) -> None:
+        """Count and rate-limit a warning for an update lacking capture time."""
+        self.missing_ts_counter.increment()
+        bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+        with self._missing_ts_log_lock:
+            if not self._missing_ts_warning_emitted:
+                log.warning("[Tracker.%s] frame_ts absent; mise à jour ignorée (masques conservés)", operation)
+                self._missing_ts_warning_emitted = True
 
     # ───────────────────────────────────────────────
     #  ACCESSEURS DEBUG

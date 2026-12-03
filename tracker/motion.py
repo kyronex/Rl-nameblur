@@ -26,10 +26,11 @@ Sonde `motion_staleness_slow_ms` :
 import logging
 from bench.bench             import bench
 from core.mask               import MaskKinematics
+from core.timebase            import NegativeDtCounter
 
 log = logging.getLogger("tracker.motion")
 
-def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.0):
+def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.0, negative_dt_counter: NegativeDtCounter = None):
     """
     Met à jour un mask avec une nouvelle détection.
     EMA smoothing + vélocité position ET taille (calculée uniquement sur source 'slow').
@@ -37,7 +38,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
     with bench.timer("motion_apply_ms"):
         # ── Sonde motion_residual_px (avant toute mutation) ──
         if source == "slow" and mask.last_slow_ts > 0.0:
-            px_rect = compute_predicted_rect(mask, detect_ts, config)
+            px_rect = compute_predicted_rect(mask, detect_ts, config, negative_dt_counter)
             pcx = px_rect[0] + px_rect[2] / 2.0
             pcy = px_rect[1] + px_rect[3] / 2.0
             ocx = new_rect[0] + new_rect[2] / 2.0
@@ -71,6 +72,8 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
                 dt = 0.0
             else:
                 dt = detect_ts - mask.last_slow_ts
+                if dt < 0.0 and negative_dt_counter is not None:
+                    negative_dt_counter.increment()
             # Sonde motion_dt_slow_ms (émission inconditionnelle si ref slow antérieure)
             if mask.last_slow_ts > 0.0:
                 bench.probe("motion_dt_slow_ms", dt * 1000.0)
@@ -136,7 +139,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
             mask.last_detected_rect = new_rect
             mask.last_slow_ts = detect_ts
 
-def compute_predicted_rect(mask, ts, config):
+def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCounter = None):
     """
     Version PURE de la prédiction : retourne le rect prédit à `ts` sans muter le mask et SANS alimenter de sonde.
     Sélection de source :
@@ -149,6 +152,8 @@ def compute_predicted_rect(mask, ts, config):
             and mask.fast_kin.last_fast_ts > mask.last_slow_ts
             and mask.last_fast_rect is not None):
         dt = ts - mask.fast_kin.last_fast_ts
+        if dt < 0.0 and negative_dt_counter is not None:
+            negative_dt_counter.increment()
         dt_capped = max(-config.dt_cap, min(dt, config.dt_cap))
         damping = max(0.0, 1.0 - abs(dt) * config.damping_rate)
         lx, ly, lw, lh = mask.last_fast_rect
@@ -160,6 +165,8 @@ def compute_predicted_rect(mask, ts, config):
     if mask.last_slow_ts <= 0.0:
         return mask.rect
     dt = ts - mask.last_slow_ts
+    if dt < 0.0 and negative_dt_counter is not None:
+        negative_dt_counter.increment()
     dt_capped = max(-config.dt_cap, min(dt, config.dt_cap))
     damping = max(0.0, 1.0 - abs(dt) * config.damping_rate)
     lx, ly, lw, lh = mask.last_detected_rect
@@ -168,7 +175,7 @@ def compute_predicted_rect(mask, ts, config):
             lw + mask.vw * dt_capped * damping,
             lh + mask.vh * dt_capped * damping)
 
-def predict_position(mask, now, screen_w, screen_h, config):
+def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter: NegativeDtCounter = None):
     """
     Prédit la position d'un mask non mis à jour ce frame.
     Ancrage = last_detected_rect (pas de dérive cumulative).
@@ -178,13 +185,15 @@ def predict_position(mask, now, screen_w, screen_h, config):
         # ── Sonde staleness_slow (alimentée UNIQUEMENT ici) ──
         if mask.last_slow_ts > 0.0:
             dt = now - mask.last_slow_ts
-            dt_abs_ms = abs(dt) * 1000.0
+            if dt < 0.0 and negative_dt_counter is not None:
+                negative_dt_counter.increment()
+            dt_abs_ms = max(0.0, dt) * 1000.0
 
             bench.probe("motion_staleness_slow_ms", dt_abs_ms)
-            if abs(dt) > config.dt_cap:
+            if max(0.0, dt) > config.dt_cap:
                 bench.count("motion_staleness_capped")
 
-        x, y, w, h = compute_predicted_rect(mask, now, config)
+        x, y, w, h = compute_predicted_rect(mask, now, config, negative_dt_counter)
         # Bascule source (même condition que compute_predicted_rect L148-150)
         if (mask.fast_kin is not None
                 and mask.fast_kin.last_fast_ts > mask.last_slow_ts

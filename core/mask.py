@@ -142,10 +142,9 @@ class Mask:
     def transition(self, event: str, ts: float, detected_frame_ts: float ,reason: str = "unknown") -> MaskState:
         """Fait progresser l'état du mask en fonction d'un événement.
             `last_seen_ts` est rafraîchi exclusivement sur `event="matched"` toute sonde mesurant l'âge du dernier match doit lire `last_seen_ts`.
-            Séparation stricte des deux bases de temps :
-            - Timestamps capture (`*_frame_ts`) → latences (capture − capture)
-            - Timestamps perf_counter (`*_ts`)  → TTL (perf_counter − perf_counter)
-            Règle : ne JAMAIS mêler les deux bases dans un même calcul de latence. NO abs(), NO clamp() pour masquer un signe négatif — corriger la cause.
+            `ts` et `detected_frame_ts` proviennent de timestamps de capture;
+            les durées métier utilisent exclusivement l’horodatage de frame.
+            Ne jamais mélanger les bases temporelles d’un même calcul de latence.
         """
         if event == "matched":
             bench.count("mask_transition_matched_total")
