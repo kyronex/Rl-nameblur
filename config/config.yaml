@@ -104,6 +104,7 @@ detect:
 tracker:
   lifecycle:
     lost_after_s: 1.2 # TTL avant transition CONFIRMED/PENDING → LOST si aucun match (slow OU fast) reçu. Pilote last_seen_ts. Site unique : registry.py › tick_and_expire.  # [CHAUD] nouveaux masques seulement
+    max_slow_age_s: 0.5 # à calibrer  # [CHAUD]
     expire_after_lost_s: 1.5 # LOST → purge si LOST depuis N secondes  # [CHAUD] nouveaux masques seulement
     confirm_after: 1 # Nbr de frames matchées consécutives pour passer PENDING → CONFIRMED (mask.py › transition / registry.py › create)  # [CHAUD] nouveaux masques seulement
   bank:
