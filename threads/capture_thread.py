@@ -25,7 +25,7 @@ class CaptureThread:
     """Capture en continu avec publication atomique (P05.7.1 : GrabStatus,
     horodatage dans la source et gestion des erreurs consécutives)."""
 
-    def __init__(self, source: CaptureSource, target_fps: int = 120,max_consecutive_errors: int = 30) -> None:
+    def __init__(self, source: CaptureSource, target_fps: int,max_consecutive_errors: int) -> None:
         if max_consecutive_errors < 1:
             raise ValueError(f"max_consecutive_errors doit être >= 1 (reçu {max_consecutive_errors})")
         self._source: CaptureSource = source

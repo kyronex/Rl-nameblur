@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 from time import perf_counter, sleep
-from typing import Dict, Optional, Type
+from typing import Dict, Type
 
 from capture.base import CaptureSource, CaptureSourceNotFound, GrabStatus, GrabStatus
 from capture.sources import ALLOWED_SOURCES
@@ -68,7 +68,7 @@ class SourceSelector:
     """
 
     @staticmethod
-    def resolve(config: Optional[CaptureConfig] = None) -> CaptureSource:
+    def resolve(config: CaptureConfig) -> CaptureSource:
         """
         Itère sur capture_config.source_priority, retourne la première source
         validée par probe (arrêtée, prête à être start()-ée par le consommateur).
@@ -83,9 +83,6 @@ class SourceSelector:
         Raises:
             CaptureSourceNotFound: aucune source ne passe la probe.
         """
-        # B2 — fallback : instanciation depuis cfg si non fourni
-        config = config or CaptureConfig()
-
         # Note : source_priority non vide garanti par CaptureConfig.__post_init__.
         # Pas de re-vérification ici — invariant amont.
 

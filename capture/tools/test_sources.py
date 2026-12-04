@@ -12,7 +12,8 @@ import time
 from collections import Counter
 
 import cv2
-from capture.config import CaptureConfig
+from config import cfg
+from config.config import build_runtime_config
 from capture.selector import _SOURCE_REGISTRY
 from capture.base import GrabStatus
 
@@ -85,7 +86,7 @@ def _format_gap_stats(gaps):
 def _run(args):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
     source_cls = _SOURCE_REGISTRY[args.source]
-    config = CaptureConfig()
+    config = build_runtime_config(cfg.flat).capture
     source = source_cls(config=config)
     summary = _new_summary()
     started_at = time.perf_counter()

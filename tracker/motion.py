@@ -12,7 +12,7 @@ Sondes bench (9) :
     motion_residual_px       — probe distance centre prédit vs observé (apply, avant mutation)
     motion_teleport_total    — count branche dist > teleport_thresh
     motion_dt_clamped_total  — count branche dt > dt_slow_max
-    motion_staleness_capped  — count branche abs(dt) > dt_cap (predict)
+    motion_staleness_capped  — count branche dt > dt_cap (predict)
 
 Sonde `motion_staleness_slow_ms` :
     Mesure le délai entre la dernière détection slow d'un mask (`last_slow_ts`) et l'instant de prédiction (`now`), en ms.
@@ -154,7 +154,7 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
         dt = ts - mask.fast_kin.last_fast_ts
         if dt < 0.0 and negative_dt_counter is not None:
             negative_dt_counter.increment()
-        dt_capped = max(-config.dt_cap, min(dt, config.dt_cap))
+        dt_capped = max(0.0, min(dt, config.dt_cap))
         damping = max(0.0, 1.0 - abs(dt) * config.damping_rate)
         lx, ly, lw, lh = mask.last_fast_rect
         return (lx + mask.fast_kin.vx_f * dt_capped * damping,
@@ -167,7 +167,7 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
     dt = ts - mask.last_slow_ts
     if dt < 0.0 and negative_dt_counter is not None:
         negative_dt_counter.increment()
-    dt_capped = max(-config.dt_cap, min(dt, config.dt_cap))
+    dt_capped = max(0.0, min(dt, config.dt_cap))
     damping = max(0.0, 1.0 - abs(dt) * config.damping_rate)
     lx, ly, lw, lh = mask.last_detected_rect
     return (lx + mask.vx * dt_capped * damping,

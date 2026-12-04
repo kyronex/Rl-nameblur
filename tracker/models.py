@@ -1,77 +1,108 @@
 # tracker/models.py
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, fields, field
 from typing import Optional
+import math
 import numpy as np
-from config import cfg
 
-@dataclass
+@dataclass(frozen=True)
 class TrackerConfig:
-    # Frame / écran
-    screen_w: int = field(default_factory=lambda: cfg.get("screen.width"))
-    screen_h: int = field(default_factory=lambda: cfg.get("screen.height"))
-    # registry / lifecycle
-    max_masks: int = field(default_factory=lambda: cfg.get("masks.max_masks"))
-    lost_after_s: float = field(default_factory=lambda: cfg.get("tracker.lifecycle.lost_after_s"))
-    expire_after_lost_s: float = field(default_factory=lambda: cfg.get("tracker.lifecycle.expire_after_lost_s"))
-    confirm_after: int = field(default_factory=lambda: cfg.get("tracker.lifecycle.confirm_after"))
+    screen_w: int
+    screen_h: int
+    max_masks: int
+    lost_after_s: float
+    max_slow_age_s: float
+    expire_after_lost_s: float
+    confirm_after: int
+    fast_max_drift_s: float
+    fast_lost_after_s: float
+    weights_source_slow: tuple[float, ...]
+    weights_source_fast: tuple[float, ...]
+    match_score_min_slow: float
+    match_score_min_fast: float
+    source_confidence_slow: float
+    source_confidence_fast: float
+    geo_gate_base_radius_px: float
+    geo_gate_velocity_k: float
+    geo_gate_dt_ref: float
+    continuity_bonus_max: float
+    continuity_tau_s: float
+    smooth_alpha: float
+    dead_zone_min_px: float
+    dead_zone_rel: float
+    velocity_dead_zone: float
+    dt_slow_max: float
+    teleport_thresh: float
+    vx_max: float
+    vy_max: float
+    vw_max: float
+    vh_max: float
+    dt_cap: float
+    damping_rate: float
+    min_mask_size: float
+    hash_history_max: int
+    hash_top_k: int
 
-    fast_max_drift_s: float = field(default_factory=lambda: cfg.get("masks.fast_max_drift_s"))
-    fast_lost_after_s: float = field(default_factory=lambda: cfg.get("masks.fast_lost_after_s"))
-    # associator
-    weights_source_slow: tuple = field(default_factory=lambda: cfg.get("masks.associator.weights_source_slow"))
-    weights_source_fast: tuple = field(default_factory=lambda: cfg.get("masks.associator.weights_source_fast"))
-    match_score_min_slow: float = field(default_factory=lambda: cfg.get("masks.associator.match_score_min_slow"))
-    match_score_min_fast: float = field(default_factory=lambda: cfg.get("masks.associator.match_score_min_fast"))
-    source_confidence_slow: float = field(default_factory=lambda: cfg.get("masks.associator.source_confidence_slow"))
-    source_confidence_fast: float = field(default_factory=lambda: cfg.get("masks.associator.source_confidence_fast"))
-    geo_gate_base_radius_px: float = field(default_factory=lambda: cfg.get("masks.associator.geo_gate_base_radius_px"))
-    geo_gate_velocity_k: float = field(default_factory=lambda: cfg.get("masks.associator.geo_gate_velocity_k"))
-    geo_gate_dt_ref: float = field(default_factory=lambda: cfg.get("masks.associator.geo_gate_dt_ref"))
-    continuity_bonus_max: float = field(default_factory=lambda: cfg.get("masks.associator.continuity_bonus_max"))
-    continuity_tau_s:     float = field(default_factory=lambda: cfg.get("masks.associator.continuity_tau_s"))
-    # motion — apply_detection
-    smooth_alpha: float = field(default_factory=lambda: cfg.get("masks.motion.smooth_alpha"))
-    dead_zone_min_px: float = field(default_factory=lambda: cfg.get("masks.motion.dead_zone_min_px"))
-    dead_zone_rel: float = field(default_factory=lambda: cfg.get("masks.motion.dead_zone_rel"))
-    velocity_dead_zone: float = field(default_factory=lambda: cfg.get("masks.motion.velocity_dead_zone"))
-    dt_slow_max: float = field(default_factory=lambda: cfg.get("masks.motion.dt_slow_max"))
-    teleport_thresh: float = field(default_factory=lambda: cfg.get("masks.motion.teleport_thresh"))
-    vx_max: float = field(default_factory=lambda: cfg.get("masks.motion.vx_max"))
-    vy_max: float = field(default_factory=lambda: cfg.get("masks.motion.vy_max"))
-    vw_max: float = field(default_factory=lambda: cfg.get("masks.motion.vw_max"))
-    vh_max: float = field(default_factory=lambda: cfg.get("masks.motion.vh_max"))
-    # motion — predict_position
-    dt_cap:       float = field(default_factory=lambda: cfg.get("masks.motion.dt_cap"))
-    damping_rate: float = field(default_factory=lambda: cfg.get("masks.motion.damping_rate"))
-    min_mask_size:        float = field(default_factory=lambda: cfg.get("masks.motion.min_mask_size"))
-    # tracker — Hash history
-    hash_history_max: int = field(default_factory=lambda: cfg.get("masks.hash_history_max"))
-    hash_top_k: int = field(default_factory=lambda: cfg.get("masks.hash_top_k"))
+    @classmethod
+    def validate(cls, values: dict) -> list[str]:
+        errors: list[str] = []
+        integer_rules = {
+            "screen_w": ("screen.width", 1), "screen_h": ("screen.height", 1),
+            "max_masks": ("masks.max_masks", 1),
+            "confirm_after": ("tracker.lifecycle.confirm_after", 1),
+            "hash_history_max": ("masks.hash_history_max", 1),
+            "hash_top_k": ("masks.hash_top_k", 1),
+        }
+        for field, (path, minimum) in integer_rules.items():
+            if field in values and (type(values[field]) is not int or values[field] < minimum):
+                errors.append(f"{path}: doit être un int >= {minimum}, reçu {values[field]!r}")
+        paths = {
+            "lost_after_s":"tracker.lifecycle.lost_after_s", "max_slow_age_s":"tracker.lifecycle.max_slow_age_s",
+            "expire_after_lost_s":"tracker.lifecycle.expire_after_lost_s", "fast_max_drift_s":"masks.fast_max_drift_s",
+            "fast_lost_after_s":"masks.fast_lost_after_s", "dt_cap":"masks.motion.dt_cap",
+            "dt_slow_max":"masks.motion.dt_slow_max", "continuity_tau_s":"masks.associator.continuity_tau_s",
+        }
+        for field, path in paths.items():
+            v=values.get(field)
+            if field in values and (isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v <= 0):
+                errors.append(f"{path}: doit être un nombre fini > 0, reçu {v!r}")
+        numeric_fields = ["match_score_min_slow","match_score_min_fast","source_confidence_slow","source_confidence_fast",
+            "geo_gate_base_radius_px","geo_gate_velocity_k","geo_gate_dt_ref","continuity_bonus_max","smooth_alpha",
+            "dead_zone_min_px","dead_zone_rel","velocity_dead_zone","teleport_thresh","vx_max","vy_max","vw_max","vh_max","damping_rate","min_mask_size"]
+        numeric_paths={
+            "match_score_min_slow":"masks.associator.match_score_min_slow","match_score_min_fast":"masks.associator.match_score_min_fast",
+            "source_confidence_slow":"masks.associator.source_confidence_slow","source_confidence_fast":"masks.associator.source_confidence_fast",
+            "geo_gate_base_radius_px":"masks.associator.geo_gate_base_radius_px","geo_gate_velocity_k":"masks.associator.geo_gate_velocity_k",
+            "geo_gate_dt_ref":"masks.associator.geo_gate_dt_ref","continuity_bonus_max":"masks.associator.continuity_bonus_max",
+            "smooth_alpha":"masks.motion.smooth_alpha","dead_zone_min_px":"masks.motion.dead_zone_min_px","dead_zone_rel":"masks.motion.dead_zone_rel",
+            "velocity_dead_zone":"masks.motion.velocity_dead_zone","teleport_thresh":"masks.motion.teleport_thresh",
+            "vx_max":"masks.motion.vx_max","vy_max":"masks.motion.vy_max","vw_max":"masks.motion.vw_max","vh_max":"masks.motion.vh_max",
+            "damping_rate":"masks.motion.damping_rate","min_mask_size":"masks.motion.min_mask_size"}
+        for field in numeric_fields:
+            v=values.get(field)
+            if field in values and (isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v)):
+                errors.append(f"{numeric_paths[field]}: doit être un nombre fini, reçu {v!r}")
+        for field in ("weights_source_slow","weights_source_fast"):
+            if field in values:
+                w=values[field]; path="masks.associator."+field
+                if not isinstance(w,tuple) or len(w)!=2 or any(isinstance(x,bool) or not isinstance(x,(int,float)) or not math.isfinite(x) for x in w):
+                    errors.append(f"{path}: doit être un tuple de deux nombres finis, reçu {w!r}")
+                elif abs(sum(w)-1.0)>1e-6:
+                    errors.append(f"{path}: les poids doivent sommer à 1.0, reçu {w!r}")
+        if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("fast_lost_after_s","fast_max_drift_s")) and not values["fast_lost_after_s"] > values["fast_max_drift_s"]:
+            errors.append("masks.fast_lost_after_s: doit être strictement > masks.fast_max_drift_s (C1)")
+        if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("max_slow_age_s","lost_after_s")) and not values["max_slow_age_s"] < values["lost_after_s"]:
+            errors.append("tracker.lifecycle.max_slow_age_s: doit être < tracker.lifecycle.lost_after_s (C3)")
+        if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("lost_after_s","fast_max_drift_s","fast_lost_after_s")) and values["lost_after_s"] > values["fast_max_drift_s"]+values["fast_lost_after_s"]:
+            errors.append("tracker.lifecycle.lost_after_s: doit être <= masks.fast_max_drift_s + masks.fast_lost_after_s (C6)")
+        if "continuity_bonus_max" in values and isinstance(values["continuity_bonus_max"],(int,float)) and not isinstance(values["continuity_bonus_max"],bool) and values["continuity_bonus_max"] < 0:
+            errors.append("masks.associator.continuity_bonus_max: doit être >= 0")
+        return errors
 
-    def __post_init__(self):
-        # YAML parse [a, b] en list → on force en tuple (immutable, conforme à l'annotation)
-        self.weights_source_slow = tuple(self.weights_source_slow)
-        self.weights_source_fast = tuple(self.weights_source_fast)
-        if len(self.weights_source_slow) != 2 or len(self.weights_source_fast) != 2:
-            raise ValueError("TrackerConfig: weights_source_* doivent contenir exactement 2 valeurs (w_iou, w_hash)")
-
-        EPS = 1e-6
-        for name, w in (("weights_source_slow", self.weights_source_slow),
-                        ("weights_source_fast", self.weights_source_fast)):
-            s = sum(w)
-            if abs(s - 1.0) > EPS:
-                raise ValueError(
-                    f"TrackerConfig: {name}={w} doit sommer à 1.0 (actuel: {s:.4f}). "
-                    "Les poids (w_iou, w_hash) sont une pondération convexe : "
-                    "ajuste config.yaml pour que w_iou + w_hash == 1.0."
-                )
-        if self.continuity_bonus_max < 0.0:
-            raise ValueError(f"continuity_bonus_max ({self.continuity_bonus_max}) doit être ≥ 0")
-        if self.continuity_tau_s <= 0.0:
-            raise ValueError(f"continuity_tau_s ({self.continuity_tau_s}) doit être > 0")
-        if self.fast_lost_after_s < self.fast_max_drift_s:
-            raise ValueError(f"fast_lost_after_s ({self.fast_lost_after_s}) doit être >= fast_max_drift_s ({self.fast_max_drift_s}) : le mask doit survivre au moins le temps qu'une détection fast reste acceptable.")
+    def __post_init__(self) -> None:
+        errors=self.validate({f.name:getattr(self,f.name) for f in fields(self)})
+        if errors:
+            raise ValueError("\n".join(errors))
 
 
 @dataclass(frozen=True, slots=True)

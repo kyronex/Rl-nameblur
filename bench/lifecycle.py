@@ -41,8 +41,8 @@ class LifecycleRecord(TypedDict, total=False):
     confidence:         float
 
     # ── Timestamps ──────────────────────────────────────────────
-    created_ts:         float   # mask.created_ts  (epoch s)
-    event_ts:           float   # timestamp de l'événement (epoch s)
+    created_ts:         float   # mask.created_ts : horloge monotone (perf_counter), capture/frame; base des latences métier
+    event_ts:           float   # horloge monotone (perf_counter), diagnostic uniquement
 
     # ── Compteurs de匹配 cumulés ───────────────────────────────
     total_matches_cumul: int

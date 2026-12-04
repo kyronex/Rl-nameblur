@@ -146,6 +146,13 @@ class Config:
 
     # ── Accès ──────────────────────────────────────────────────────────────
 
+    @property
+    def flat(self) -> dict:
+        """Copie aplatie de la configuration active."""
+        with self._reload_lock:
+            return dict(self._flat)
+
+
     def get(self, key: str, default=None):
         """cfg.get('screen.width') → 1920"""
         with self._reload_lock:
@@ -233,3 +240,128 @@ class Config:
                 )
 
 cfg = Config()
+
+
+class ConfigError(ValueError):
+    """Violations de configuration runtime agrégées."""
+
+
+_REQUIRED = object()
+# Champ runtime -> chemin YAML -> défaut. L'absence de défaut rend la clé obligatoire.
+_RUNTIME_FIELDS = {
+    # capture (les dimensions sont partagées avec TrackerConfig)
+    "screen_w": ("screen.width", _REQUIRED),
+    "screen_h": ("screen.height", _REQUIRED),
+    "capture_fps": ("screen.capture_fps", _REQUIRED),
+    "capture_gap_s": ("capture.capture_gap_s", _REQUIRED),
+    "max_consecutive_errors": ("capture.max_consecutive_errors", 30),
+    "source_priority": ("capture.source_priority", ("wgc", "dxcam", "cv2", "mss")),
+    "probe_timeout_s": ("capture.probe_timeout_s", 0.5),
+    "probe_min_frames": ("capture.probe_min_frames", 1),
+    "cv2_device_name": ("capture.cv2.device_name", "OBS"),
+    "mss_monitor_index": ("capture.mss.monitor_index", 1),
+    "wgc_target": ("capture.wgc.target", "monitor"),
+    "wgc_monitor_index": ("capture.wgc.monitor_index", 1),
+    "wgc_window_name": ("capture.wgc.window_name", "Player"),
+    # tracker
+    "max_masks": ("masks.max_masks", _REQUIRED),
+    "lost_after_s": ("tracker.lifecycle.lost_after_s", _REQUIRED),
+    "max_slow_age_s": ("tracker.lifecycle.max_slow_age_s", _REQUIRED),
+    "expire_after_lost_s": ("tracker.lifecycle.expire_after_lost_s", _REQUIRED),
+    "confirm_after": ("tracker.lifecycle.confirm_after", _REQUIRED),
+    "fast_max_drift_s": ("masks.fast_max_drift_s", _REQUIRED),
+    "fast_lost_after_s": ("masks.fast_lost_after_s", _REQUIRED),
+    "weights_source_slow": ("masks.associator.weights_source_slow", _REQUIRED),
+    "weights_source_fast": ("masks.associator.weights_source_fast", _REQUIRED),
+    "match_score_min_slow": ("masks.associator.match_score_min_slow", _REQUIRED),
+    "match_score_min_fast": ("masks.associator.match_score_min_fast", _REQUIRED),
+    "source_confidence_slow": ("masks.associator.source_confidence_slow", _REQUIRED),
+    "source_confidence_fast": ("masks.associator.source_confidence_fast", _REQUIRED),
+    "geo_gate_base_radius_px": ("masks.associator.geo_gate_base_radius_px", _REQUIRED),
+    "geo_gate_velocity_k": ("masks.associator.geo_gate_velocity_k", _REQUIRED),
+    "geo_gate_dt_ref": ("masks.associator.geo_gate_dt_ref", _REQUIRED),
+    "continuity_bonus_max": ("masks.associator.continuity_bonus_max", _REQUIRED),
+    "continuity_tau_s": ("masks.associator.continuity_tau_s", _REQUIRED),
+    "smooth_alpha": ("masks.motion.smooth_alpha", _REQUIRED),
+    "dead_zone_min_px": ("masks.motion.dead_zone_min_px", _REQUIRED),
+    "dead_zone_rel": ("masks.motion.dead_zone_rel", _REQUIRED),
+    "velocity_dead_zone": ("masks.motion.velocity_dead_zone", _REQUIRED),
+    "dt_slow_max": ("masks.motion.dt_slow_max", _REQUIRED),
+    "teleport_thresh": ("masks.motion.teleport_thresh", _REQUIRED),
+    "vx_max": ("masks.motion.vx_max", _REQUIRED),
+    "vy_max": ("masks.motion.vy_max", _REQUIRED),
+    "vw_max": ("masks.motion.vw_max", _REQUIRED),
+    "vh_max": ("masks.motion.vh_max", _REQUIRED),
+    "dt_cap": ("masks.motion.dt_cap", _REQUIRED),
+    "damping_rate": ("masks.motion.damping_rate", _REQUIRED),
+    "min_mask_size": ("masks.motion.min_mask_size", _REQUIRED),
+    "hash_history_max": ("masks.hash_history_max", _REQUIRED),
+    "hash_top_k": ("masks.hash_top_k", _REQUIRED),
+}
+_CAPTURE_FIELDS = ("screen_w", "screen_h", "capture_fps", "capture_gap_s",
+    "max_consecutive_errors", "source_priority", "probe_timeout_s", "probe_min_frames",
+    "cv2_device_name", "mss_monitor_index", "wgc_target", "wgc_monitor_index", "wgc_window_name")
+_TRACKER_FIELDS = tuple(k for k in _RUNTIME_FIELDS if k not in _CAPTURE_FIELDS)
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from capture.config import CaptureConfig
+    from tracker.models import TrackerConfig
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    capture: "CaptureConfig"
+    tracker: "TrackerConfig"
+
+def _map_fields(flat: dict, fields: tuple[str, ...]) -> tuple[dict, list[str]]:
+    values, errors = {}, []
+    for name in fields:
+        path, default = _RUNTIME_FIELDS[name]
+        if path in flat:
+            values[name] = flat[path]
+        elif default is not _REQUIRED:
+            values[name] = default
+        else:
+            errors.append(f"{path}: clé obligatoire absente")
+    return values, errors
+
+def build_runtime_config(flat: dict) -> RuntimeConfig:
+    """Mappe, valide et assemble les domaines capture et tracker."""
+    # Import local obligatoire : capture.__init__ importe CaptureConfig.
+    from capture.config import CaptureConfig
+    from tracker.models import TrackerConfig
+
+    capture_values, errors = _map_fields(flat, _CAPTURE_FIELDS)
+    tracker_values, tracker_map_errors = _map_fields(flat, _TRACKER_FIELDS)
+    # Dimensions partagées et champs locaux.
+    tracker_values["screen_w"] = capture_values.get("screen_w")
+    tracker_values["screen_h"] = capture_values.get("screen_h")
+    errors.extend(tracker_map_errors)
+    # Convertir les séquences mutables avant validation/construction.
+    if isinstance(capture_values.get("source_priority"), list):
+        capture_values["source_priority"] = tuple(capture_values["source_priority"])
+    for key in ("weights_source_slow", "weights_source_fast"):
+        if isinstance(tracker_values.get(key), list):
+            tracker_values[key] = tuple(tracker_values[key])
+
+    errors.extend(CaptureConfig.validate(capture_values))
+    tracker_local_errors = TrackerConfig.validate(tracker_values)
+    # C1 est aussi contrôlée par TrackerConfig en construction isolée; dans le builder,
+    # son message est ordonné avec les règles post-agrégation demandées.
+    errors.extend(e for e in tracker_local_errors if "(C1)" not in e)
+
+    # Règles post-agrégation après validations locales; chaque règle applicable est collectée.
+    def numeric(*items):
+        return all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in items)
+    age, gap, dt = (tracker_values.get("max_slow_age_s"), capture_values.get("capture_gap_s"), tracker_values.get("dt_cap"))
+    drift, fast_lost = tracker_values.get("fast_max_drift_s"), tracker_values.get("fast_lost_after_s")
+    if numeric(fast_lost, drift) and not fast_lost > drift:
+        errors.append("masks.fast_lost_after_s: doit être strictement > masks.fast_max_drift_s (C1)")
+    if numeric(age, gap) and not age > gap:
+        errors.append("tracker.lifecycle.max_slow_age_s: doit être > capture.capture_gap_s (C2)")
+    if numeric(dt, gap) and dt < gap:
+        errors.append("masks.motion.dt_cap: doit être >= capture.capture_gap_s")
+    if errors:
+        raise ConfigError("Configuration invalide:\n- " + "\n- ".join(errors))
+    return RuntimeConfig(CaptureConfig(**capture_values), TrackerConfig(**tracker_values))

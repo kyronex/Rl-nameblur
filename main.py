@@ -19,7 +19,7 @@ import time
 from datetime import datetime
 import numpy as np
 import pyvirtualcam
-from capture.config   import CaptureConfig
+from config.config import build_runtime_config, ConfigError
 from capture.selector import SourceSelector
 from capture.base     import CaptureSourceNotFound
 from threads                 import CaptureThread, DetectThread, FastTrackThread, SendThread
@@ -30,7 +30,7 @@ from core.blur               import apply_blur
 from core.mask               import MaskState
 from core.bank               import Bank
 from tracker.tracker         import Tracker
-from tracker.models          import TrackerConfig , Detection
+from tracker.models          import Detection
 from bench.frame_dumper      import FrameDumperWriter
 
 log = logging.getLogger("main")
@@ -46,9 +46,14 @@ def main(hooks=None):
     exercises only H1-a. With no hooks, normal runtime behavior is unchanged.
     """
     # ── PARAMÈTRES ──
-    SCREEN_WIDTH  = cfg.get("screen.width")
-    SCREEN_HEIGHT = cfg.get("screen.height")
-    CAPTURE_FPS   = cfg.get("screen.capture_fps")
+    try:
+        runtime = build_runtime_config(cfg.flat)
+    except ConfigError as exc:
+        log.error("Configuration invalide: %s", exc)
+        raise SystemExit(1) from exc
+    SCREEN_WIDTH  = runtime.capture.screen_w
+    SCREEN_HEIGHT = runtime.capture.screen_h
+    CAPTURE_FPS   = runtime.capture.capture_fps
     VCAM_FPS      = cfg.get("screen.vcam_fps")
     # Hot reload intentionally frozen until L8.2 (Global_Bug.md).
     # cfg.start_watcher()
@@ -57,7 +62,7 @@ def main(hooks=None):
     #  RÉSOLUTION SOURCE CAPTURE                            ← AJOUT Phase 6
     # ═══════════════════════════════════════════════════════
     try:
-        capture_cfg = CaptureConfig()
+        capture_cfg = runtime.capture
         _source      = SourceSelector.resolve(capture_cfg)
     except CaptureSourceNotFound:
         log.error(
@@ -89,7 +94,7 @@ def main(hooks=None):
     detector = DetectThread()
     detector.start()
 
-    tracker = Tracker(TrackerConfig())
+    tracker = Tracker(runtime.tracker)
 
     fast_enabled = cfg.get("detect.fast.enabled", True)
     fast_tracker = None

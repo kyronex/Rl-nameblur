@@ -15,7 +15,7 @@ from tracker.hasher import compute_phash
 from core.mask import MaskState
 from bench.bench             import bench
 from bench.lifecycle import LifecycleEvent
-from core.timebase import MissingTimestampCounter, NegativeDtCounter
+from core.timebase import MissingTimestampCounter, NegativeDtCounter, is_elapsed
 
 log = logging.getLogger("tracker.tracker")
 
@@ -136,8 +136,11 @@ class Tracker:
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
                 drift = fast_ts - mask.last_slow_ts if mask.last_slow_ts > 0 else float('inf')
-                if drift < 0.0:
+                # Un résultat Fast antérieur à la dernière référence Slow est obsolète.
+                if mask.last_slow_ts > 0 and not is_elapsed(fast_ts, mask.last_slow_ts, 0.0):
                     self.negative_dt_counter.increment()
+                    drift_skipped += 1
+                    continue
                 elapsed_drift = max(0.0, drift)
                 if elapsed_drift > self.cfg.fast_max_drift_s:
                     drift_skipped += 1

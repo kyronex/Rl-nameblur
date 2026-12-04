@@ -11,112 +11,64 @@ Pattern cohérent avec TrackerConfig (tracker/models.py).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List
-
-from config import cfg
+from dataclasses import dataclass, fields
+from typing import Optional
 from capture.sources import ALLOWED_SOURCES
 
 
 @dataclass(frozen=True)
 class CaptureConfig:
-    """
-    Snapshot immuable des paramètres capture.*.
+    """Snapshot immuable des paramètres capture.*."""
+    screen_w: int
+    screen_h: int
+    capture_fps: int
+    capture_gap_s: float
+    max_consecutive_errors: int
+    source_priority: tuple[str, ...]
+    probe_timeout_s: float
+    probe_min_frames: int
+    cv2_device_name: str
+    mss_monitor_index: int
+    wgc_target: str
+    wgc_monitor_index: int
+    wgc_window_name: Optional[str]
 
-    Instancié par main.py au bootstrap, passé à SourceSelector.resolve(config).
-    Pour tests : instanciable directement avec valeurs custom (B1).
-    Si non fourni à resolve(), un défaut est créé à partir de cfg (B2).
-    """
-
-    screen_w: int = field(default_factory=lambda: cfg.get("screen.width"))
-    screen_h: int = field(default_factory=lambda: cfg.get("screen.height"))
-    capture_fps: int = field(default_factory=lambda: cfg.get("screen.capture_fps"))
-    capture_gap_s: float = field(default_factory=lambda: cfg.get("capture.capture_gap_s"))
-    max_consecutive_errors: int = field(default_factory=lambda: cfg.get("capture.max_consecutive_errors"))
-
-    source_priority: List[str] = field(default_factory=lambda: list(cfg.get("capture.source_priority", ["wgc", "dxcam", "cv2", "mss"])))
-    probe_timeout_s: float = field(default_factory=lambda: cfg.get("capture.probe_timeout_s"))
-    probe_min_frames: int = field(default_factory=lambda: cfg.get("capture.probe_min_frames"))
-
-    cv2_device_name: str = field(default_factory=lambda: cfg.get("capture.cv2.device_name"))
-
-    mss_monitor_index: int = field(default_factory=lambda: cfg.get("capture.mss.monitor_index"))
-
-    wgc_target: str = field(default_factory=lambda: cfg.get("capture.wgc.target"))
-    wgc_monitor_index: int = field(default_factory=lambda: cfg.get("capture.wgc.monitor_index"))
-    wgc_window_name: str = field(default_factory=lambda: cfg.get("capture.wgc.window_name"))
+    @classmethod
+    def validate(cls, values: dict) -> list[str]:
+        errors: list[str] = []
+        int_rules = {
+            "screen_w": ("screen.width", 1), "screen_h": ("screen.height", 1),
+            "capture_fps": ("screen.capture_fps", 1),
+            "max_consecutive_errors": ("capture.max_consecutive_errors", 1),
+            "probe_min_frames": ("capture.probe_min_frames", 1),
+            "mss_monitor_index": ("capture.mss.monitor_index", 1),
+            "wgc_monitor_index": ("capture.wgc.monitor_index", 0),
+        }
+        for field, (path, minimum) in int_rules.items():
+            if field in values and (type(values[field]) is not int or values[field] < minimum):
+                errors.append(f"{path}: doit être un int >= {minimum}, reçu {values[field]!r}")
+        for field, path in (("capture_gap_s", "capture.capture_gap_s"), ("probe_timeout_s", "capture.probe_timeout_s")):
+            value = values.get(field)
+            if field in values and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0):
+                errors.append(f"{path}: doit être un nombre > 0, reçu {value!r}")
+        seq = values.get("source_priority")
+        if "source_priority" in values:
+            if not isinstance(seq, tuple) or not seq or any(not isinstance(x, str) or x not in ALLOWED_SOURCES for x in seq):
+                errors.append(f"capture.source_priority: doit être un tuple non vide de sources autorisées, reçu {seq!r}")
+        if "cv2_device_name" in values and (not isinstance(values["cv2_device_name"], str) or not values["cv2_device_name"]):
+            errors.append(f"capture.cv2.device_name: doit être une chaîne non vide, reçu {values['cv2_device_name']!r}")
+        if "wgc_target" in values and values["wgc_target"] not in {"monitor", "window"}:
+            errors.append(f"capture.wgc.target: doit être 'monitor' ou 'window', reçu {values['wgc_target']!r}")
+        name = values.get("wgc_window_name")
+        if "wgc_window_name" in values and name is not None and not isinstance(name, str):
+            errors.append(f"capture.wgc.window_name: doit être une chaîne ou null, reçu {name!r}")
+        if values.get("wgc_target") == "window" and (not isinstance(name, str) or not name):
+            errors.append("capture.wgc.window_name: obligatoire et non vide si capture.wgc.target='window'")
+        return errors
 
     def __post_init__(self) -> None:
-        # ── Commun ──
-        if not isinstance(self.screen_w, int) or self.screen_w <= 0:
-            raise ValueError(
-                f"screen.width doit être un int > 0, reçu {self.screen_w!r}"
-            )
-        if not isinstance(self.screen_h, int) or self.screen_h <= 0:
-            raise ValueError(
-                f"screen.height doit être un int > 0, reçu {self.screen_h!r}"
-            )
-        if not isinstance(self.capture_fps, int) or self.capture_fps <= 0:
-            raise ValueError(
-                f"screen.capture_fps doit être un int > 0, reçu {self.capture_fps!r}"
-            )
-        if not isinstance(self.capture_gap_s, (int, float)) or isinstance(self.capture_gap_s, bool) or not self.capture_gap_s > 0:
-            raise ValueError(
-                f"capture.capture_gap_s doit être > 0, reçu {self.capture_gap_s!r}"
-            )
-        if not isinstance(self.max_consecutive_errors, int) or isinstance(self.max_consecutive_errors, bool) or self.max_consecutive_errors < 1:
-            raise ValueError(
-                f"capture.max_consecutive_errors doit être un int >= 1, reçu {self.max_consecutive_errors!r}"
-            )
-        if not isinstance(self.source_priority, list) or not self.source_priority:
-            raise ValueError(
-                f"capture.source_priority doit être une liste non vide, "
-                f"reçu {self.source_priority!r}"
-            )
-        invalid = [s for s in self.source_priority if s not in ALLOWED_SOURCES]
-        if invalid:
-            raise ValueError(
-                f"capture.source_priority contient des valeurs inconnues {invalid}, "
-                f"autorisées : {sorted(ALLOWED_SOURCES)}"
-            )
-        if not isinstance(self.probe_timeout_s, (int, float)) or self.probe_timeout_s <= 0:
-            raise ValueError(
-                f"capture.probe_timeout_s doit être > 0, reçu {self.probe_timeout_s!r}"
-            )
-        if not isinstance(self.probe_min_frames, int) or self.probe_min_frames < 1:
-            raise ValueError(
-                f"capture.probe_min_frames doit être un int >= 1, "
-                f"reçu {self.probe_min_frames!r}"
-            )
+        errors = self.validate({f.name: getattr(self, f.name) for f in fields(self)})
+        if errors:
+            raise ValueError("\n".join(errors))
 
-        # ── cv2 ──
-        if not isinstance(self.cv2_device_name, str) or not self.cv2_device_name:
-            raise ValueError(
-                f"capture.cv2_device_name doit être une str non vide, "
-                f"reçu {self.cv2_device_name!r}"
-            )
 
-        # ── mss ──
-        if not isinstance(self.mss_monitor_index, int) or self.mss_monitor_index <= 0:
-            raise ValueError(
-                f"capture.mss_monitor_index doit être un int > 0, reçu {self.mss_monitor_index!r}"
-            )
-
-        # ── wgc ──
-        if not isinstance(self.wgc_target, str) or self.wgc_target not in {"monitor", "window"}:
-            raise ValueError(
-                f"capture.wgc.target doit être 'monitor' ou 'window', "
-                f"reçu {self.wgc_target!r}"
-            )
-        if self.wgc_target == "monitor":
-            if not isinstance(self.wgc_monitor_index, int) or self.wgc_monitor_index < 0:
-                raise ValueError(
-                    f"capture.wgc.monitor_index doit être un int >= 0 "
-                    f"(target='monitor'), reçu {self.wgc_monitor_index!r}"
-                )
-        if self.wgc_target == "window":
-            if not isinstance(self.wgc_window_name, str) or not self.wgc_window_name:
-                raise ValueError(
-                    f"capture.wgc.window_name doit être une str non vide "
-                    f"(target='window'), reçu {self.wgc_window_name!r}"
-                )

@@ -184,7 +184,7 @@ class FastTrackThread:
                 continue
             try:
                 # Filet de sécurité hot-reload (au cas où main n'appelle pas)
-                self.maybe_reload()
+                # self.maybe_reload()  # Reload coordonné reporté à L8.2 (Global_Bug.md).
                 with self._cfg_lock:
                     snap = self.cfg
                 bench.gauge("F_snap._ncc_v_gate", snap.ncc_v_gate)
