@@ -26,7 +26,7 @@ class MaskKinematics:
     """
     vx_f:         float = 0.0
     vy_f:         float = 0.0
-    last_fast_ts: float = 0.0
+    last_fast_ts: Optional[float] = None
 
 @dataclass(slots=True)
 class FastMaskView:
@@ -69,8 +69,8 @@ class FastMaskView:
     def vy_f(self) -> float:
         return self.fast_kin.vy_f if self.fast_kin is not None else 0.0
     @property
-    def last_fast_ts(self) -> float:
-        return self.fast_kin.last_fast_ts if self.fast_kin is not None else 0.0
+    def last_fast_ts(self) -> Optional[float]:
+        return self.fast_kin.last_fast_ts if self.fast_kin is not None else None
 
 def serialize_scores(scores: dict) -> dict:
     """Sérialise le dict scores (hétérogène) pour export/log."""
@@ -134,9 +134,9 @@ class Mask:
 
     def __post_init__(self):
         self.hash_history = deque(maxlen=self.hash_history_max)
-        if self.last_seen_ts == 0.0:
+        if self.last_seen_ts == None:
             self.last_seen_ts = self.last_detected_ts
-        if self.created_ts == 0.0:
+        if self.created_ts == None:
             self.created_ts = self.last_detected_ts
 
     def transition(self, event: str, ts: float, detected_frame_ts: float ,reason: str = "unknown") -> MaskState:

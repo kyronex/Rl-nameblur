@@ -13,7 +13,7 @@ Spécificités MSS :
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Optional, Tuple
 from time import perf_counter
 
 import mss
@@ -53,10 +53,15 @@ class MSSSource(CaptureSource):
         self._monitor: Optional[dict] = None
         self._target_fps: int = 0
         self._started: bool = False
+        self._resolution: Optional[Tuple[int, int]] = None
 
     @property
     def name(self) -> str:
         return "mss"
+
+    @property
+    def resolution(self) -> Optional[Tuple[int, int]]:
+        return self._resolution
 
     def start(self, target_fps: int) -> None:
         if self._started:
@@ -83,21 +88,9 @@ class MSSSource(CaptureSource):
                 f"(disponibles: 0..{len(self._sct.monitors) - 1 if self._sct else '?'})"
             )
 
-        # Validation stricte résolution (Option A — fail-fast)
-        expected_h = self._config.screen_h
-        expected_w = self._config.screen_w
         actual_w = self._monitor["width"]
         actual_h = self._monitor["height"]
-
-        if actual_w != expected_w or actual_h != expected_h:
-            self._sct.close()
-            self._sct = None
-            self._monitor = None
-            raise RuntimeError(
-                f"[MSS] monitor[{monitor_index}] = {actual_w}x{actual_h}, "
-                f"config.screen attend {expected_w}x{expected_h}. "
-                f"Ajustez config.screen.* ou capture.mss.monitor_index."
-            )
+        self._resolution = (actual_w, actual_h)
 
         self._started = True
         log.info(
@@ -116,6 +109,7 @@ class MSSSource(CaptureSource):
             # Conversion BGRA → RGB via slicing numpy (zéro dépendance cv2 ici).
             frame_bgra = np.asarray(shot, dtype=np.uint8)  # (H, W, 4) BGRA
             frame_rgb = frame_bgra[:, :, [2, 1, 0]]         # BGRA → RGB (drop alpha)
+            self._resolution = (frame_rgb.shape[1], frame_rgb.shape[0])
             return GrabResult(GrabStatus.OK, np.ascontiguousarray(frame_rgb), frame_ts)
         except Exception as e:
             log.warning("[MSS] grab() a échoué : %s", e)

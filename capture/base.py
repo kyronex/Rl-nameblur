@@ -1,17 +1,18 @@
 # capture/base.py
 """
 Toute source (DXCam, cv2, WGC, NDI, ...) doit implémenter cette interface sans extension.
-La surface minimale (4 membres) garantit qu'un seul comportement est à tester par implémentation.
+La surface minimale garantit qu'un seul comportement est à tester par implémentation.
 
-Format de sortie obligatoire (grab) : np.ndarray, shape (H, W, 3), dtype uint8, ordre canaux RGB.
-Toute conversion couleur (BGR→RGB notamment) est de la responsabilité de la source, jamais de l'appelant.
+Format de sortie obligatoire (grab) : np.ndarray, dtype=uint8, ndim=3, shape (H, W, 3), ordre de canaux RGB (contrat déclaratif; l'ordre des canaux n'est pas vérifiable par la validation centrale).
+Toute conversion de format nécessaire est de la responsabilité de la source, jamais de l'appelant.
+frame_ts est perf_counter() à l'instant où l'image devient disponible pour le programme; pour WGC, c'est l'arrivée dans le callback, sans déplacement de l'horodatage.
 """
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Optional
+from typing import Optional, Tuple
 
 import numpy as np
 
@@ -45,7 +46,7 @@ class CaptureSourceNotFound(Exception):
 
 class CaptureSource(ABC):
     """
-    Contrat A1 strict — 4 membres, non négociable.
+    Contrat de source — membres obligatoires : start(), resolution, grab(), stop() et name.
 
     Cycle de vie :
         s = ConcreteSource(...)
@@ -71,10 +72,15 @@ class CaptureSource(ABC):
         Idempotence : appel répété sur une source déjà démarrée doit être un no-op (ne pas relancer le stream, ne pas lever).
         """
 
+    @property
+    @abstractmethod
+    def resolution(self) -> Optional[Tuple[int, int]]:
+        """Résolution annoncée par la source sous la forme (largeur, hauteur)."""
+
     @abstractmethod
     def grab(self) -> GrabResult:
         """
-        Récupère une frame selon le contrat GrabResult.
+        Récupère une frame selon le contrat GrabResult; frame_ts date sa disponibilité pour le programme.
 
         Returns:
             GrabResult; frame et frame_ts ne sont non None que pour GrabStatus.OK.
@@ -82,7 +88,7 @@ class CaptureSource(ABC):
         Contraintes :
             - Retour rapide. Peut bloquer brièvement sur I/O système, jamais d'attente active longue. (retour immédiat).
             - Ne lève pas en régime nominal.
-            - Format strict : RGB uint8 (H, W, 3). Toute conversion couleur est faite ici, pas chez l'appelant.
+            - Format strict : uint8, ndim=3, trois canaux RGB (H, W, 3). Toute conversion nécessaire est faite ici, pas chez l'appelant.
             - Les exceptions nominales sont absorbées par la source et retournées comme ERROR.
             - L'appelant peut conserver/copier la frame retournée selon ses besoins (pas de garantie de validité au-delà du prochain grab()).
         """

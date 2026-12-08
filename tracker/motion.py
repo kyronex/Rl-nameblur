@@ -149,6 +149,7 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
     """
     # ── Bascule FAST : triplet 100% cohérent (rect+temps+vitesse tous fast) ──
     if (mask.fast_kin is not None
+            and mask.fast_kin.last_fast_ts is not None
             and mask.fast_kin.last_fast_ts > mask.last_slow_ts
             and mask.last_fast_rect is not None):
         dt = ts - mask.fast_kin.last_fast_ts
@@ -196,6 +197,7 @@ def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter:
         x, y, w, h = compute_predicted_rect(mask, now, config, negative_dt_counter)
         # Bascule source (même condition que compute_predicted_rect L148-150)
         if (mask.fast_kin is not None
+                and mask.fast_kin.last_fast_ts is not None
                 and mask.fast_kin.last_fast_ts > mask.last_slow_ts
                 and mask.last_fast_rect is not None):
             bench.count("motion_predict_source_fast")

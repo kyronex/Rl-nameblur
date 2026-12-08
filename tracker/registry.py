@@ -48,9 +48,13 @@ class MaskRegistry:
 
     def create(self, rect: tuple, ts: float, source: str = "slow",detected_frame_ts: float = None,**kwargs) -> Mask:
         with self._lock:
+            if ts is None or detected_frame_ts is None:
+                self.missing_ts_counter.increment()
+                bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                return None
             uid = self._next_uid
             self._next_uid += 1
-            _frame_ts = detected_frame_ts if detected_frame_ts is not None else ts
+            _frame_ts = detected_frame_ts
             # Un changement de confirm_after ne s'applique pas aux masques existants.
             initial_state = (
                 MaskState.CONFIRMED if self.cfg.confirm_after <= 1 else MaskState.PENDING
@@ -87,7 +91,11 @@ class MaskRegistry:
             mask = self._masks.get(uid)
             if mask is None:
                 return
-            _frame_ts = detected_frame_ts if detected_frame_ts is not None else ts
+            if ts is None or detected_frame_ts is None:
+                self.missing_ts_counter.increment()
+                bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                return
+            _frame_ts = detected_frame_ts
             mask.transition("matched", ts, detected_frame_ts=_frame_ts)
             if source == "slow":
                 mask.last_slow_ts = ts
@@ -108,7 +116,9 @@ class MaskRegistry:
                     self._missing_ts_warning_emitted = True
                 return []
             if detected_frame_ts is None:
-                detected_frame_ts = ts
+                self.missing_ts_counter.increment()
+                bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                return []
             if updated_uids is None:
                 updated_uids = set()
             expired: List[Mask] = []
@@ -149,6 +159,10 @@ class MaskRegistry:
         with self._lock:
             mask = self._masks.get(uid)
             if mask is None:
+                return False
+            if ts is None:
+                self.missing_ts_counter.increment()
+                bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return False
             if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
                 mask.transition("missing", ts, mask.last_seen_frame_ts , reason=reason)

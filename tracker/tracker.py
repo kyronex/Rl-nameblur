@@ -119,12 +119,9 @@ class Tracker:
         Commit direct des résultats du fast tracker
         """
         with bench.timer("tracker_apply_fast_detections_ms"):
-            if fast_ts is None:
+            if fast_ts is None or detected_frame_ts is None:
                 self._skip_missing_frame_ts("apply_fast_detections")
                 return set()
-            if detected_frame_ts is None:
-                detected_frame_ts = fast_ts   # fast_ts est déjà un frame_ts
-                log.warning("[Tracker.apply_fast_detections] detected_frame_ts fallback hit - propagation gap")
             H, W = frame.shape[:2]
             matched_uids = set()
             drift_skipped = 0
@@ -178,13 +175,9 @@ class Tracker:
         Returns: list[Mask] CONFIRMED.
         """
         with bench.timer("tracker_tick_ms"):
-            if ts is None:
-                if detected_frame_ts is None:
-                    self._skip_missing_frame_ts("tick")
-                    return [m for m in self.registry.masks if m.state == MaskState.CONFIRMED]
-                ts = detected_frame_ts
-            if detected_frame_ts is None:
-                detected_frame_ts = ts
+            if ts is None or detected_frame_ts is None:
+                self._skip_missing_frame_ts("tick")
+                return [m for m in self.registry.masks if m.state == MaskState.CONFIRMED]
             if updated_uids is None:
                 updated_uids = set()
             # predict pour les non-matchés cette frame

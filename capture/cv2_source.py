@@ -50,10 +50,15 @@ class Cv2Source(CaptureSource):
         self._device_index: Optional[int] = None
         self._started: bool = False
         self._device_logged: bool = False
+        self._resolution: Optional[Tuple[int, int]] = None
 
     @property
     def name(self) -> str:
         return "cv2"
+
+    @property
+    def resolution(self) -> Optional[Tuple[int, int]]:
+        return self._resolution
 
     # ──────────────────────────────────────────────────────────────
     # Découverte device
@@ -148,13 +153,7 @@ class Cv2Source(CaptureSource):
             idx, actual_w, actual_h, actual_fps,
         )
 
-        if (actual_w, actual_h) != (target_w, target_h):
-            log.warning(
-                "[cv2] Résolution mismatch : attendu %dx%d, obtenu %dx%d. "
-                "Vérifiez la configuration OBS (Paramètres → Vidéo → "
-                "Résolution de sortie).",
-                target_w, target_h, actual_w, actual_h,
-            )
+        self._resolution = (actual_w, actual_h)
 
         self._cap = cap
         self._device_index = idx
@@ -171,6 +170,7 @@ class Cv2Source(CaptureSource):
                 log.warning("[cv2] read() n'a pas fourni de frame")
                 return GrabResult(GrabStatus.ERROR, None, None)
 
+            self._resolution = (frame_bgr.shape[1], frame_bgr.shape[0])
             # Conversion BGR → RGB obligatoire (contrat A1)
             frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
             return GrabResult(GrabStatus.OK, frame_rgb, frame_ts)

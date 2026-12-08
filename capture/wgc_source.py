@@ -11,7 +11,7 @@ Spécificités WGC :
     - Sortie native BGRA → conversion BGRA→RGB via cv2.cvtColor dans le callback.
     - Deux modes : "monitor" (monitor_index) ou "window" (window_name substring match).
       Défaut : "monitor" + monitor_index=0 (primaire) — opt-in window via config.
-    - Validation résolution : WARNING si mismatch (sémantique identique à Cv2Source — source externe).
+    - La résolution réelle est annoncée depuis les dimensions des frames reçues au callback.
 
 target_fps :
     Reçu pour conformité au contrat A1, non utilisé activement.
@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import threading
 from time import perf_counter
-from typing import Optional
+from typing import Optional, Tuple
 
 import cv2
 import numpy as np
@@ -60,10 +60,16 @@ class WgcSource(CaptureSource):
         self._callback_error: bool = False
         self._lock: threading.Lock = threading.Lock()
         self._started: bool = False
+        self._resolution: Optional[Tuple[int, int]] = None
 
     @property
     def name(self) -> str:
         return "wgc"
+
+    @property
+    def resolution(self) -> Optional[Tuple[int, int]]:
+        with self._lock:
+            return self._resolution
 
     def start(self, target_fps: int) -> None:
         if self._started:
@@ -124,16 +130,8 @@ class WgcSource(CaptureSource):
                     self._callback_error = True
                 return
 
-            # Validation résolution — WARNING uniquement (source externe, cohérent Cv2Source)
-            h, w = frame_rgb.shape[:2]
-            if w != self._config.screen_w or h != self._config.screen_h:
-                log.warning(
-                    f"[WGC] Résolution reçue {w}x{h} ≠ "
-                    f"config {self._config.screen_w}x{self._config.screen_h}. "
-                    f"Vérifiez la résolution de la source WGC."
-                )
-
             with self._lock:
+                self._resolution = (frame_rgb.shape[1], frame_rgb.shape[0])
                 self._latest_frame = frame_rgb
                 self._latest_ts = frame_ts
                 self._sequence += 1
@@ -148,6 +146,7 @@ class WgcSource(CaptureSource):
 
         # --- Démarrage ---
         with self._lock:
+            self._resolution = None
             self._closed = False
             self._callback_error = False
             self._latest_frame = None

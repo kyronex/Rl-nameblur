@@ -138,7 +138,7 @@ def _fast_view_to_entry(view: FastMaskView) -> dict:
         # — Cinématique fast (properties déléguées à fast_kin) —
         "vx_f":          round(view.vx_f, 2),          # propriété ligne 54
         "vy_f":          round(view.vy_f, 2),          # propriété ligne 57
-        "last_fast_ts":  round(view.last_fast_ts, 4),  # propriété ligne 60
+        "last_fast_ts":  round(view.last_fast_ts, 4) if view.last_fast_ts is not None else None,  # propriété
 
         "scores":        serialize_scores(_get(view, "scores", {})),
         "hash_history":  list(_get(view, "hash_history", [])),

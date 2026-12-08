@@ -143,7 +143,7 @@ class FastTrackThread:
 
     # ──────────── NCC sur ROI ────────────
     def _adaptive_margin(self, mask: FastMaskView, now: float, snap: FastTrackConfig) -> int:
-        if mask.fast_kin is not None and mask.fast_kin.last_fast_ts > 0.0:
+        if mask.fast_kin is not None and mask.fast_kin.last_fast_ts is not None and mask.fast_kin.last_fast_ts > 0.0:
             vx, vy = mask.fast_kin.vx_f, mask.fast_kin.vy_f
         else:
             vx, vy = 0.0, 0.0
