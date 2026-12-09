@@ -39,7 +39,7 @@ class Associator:
 
     def _continuity_factor(self, mask: Mask, ts: float) -> float:
         """exp(-dt/tau) ∈ (0, 1]. dt = âge depuis dernière détection."""
-        ref = mask.last_slow_ts if mask.last_slow_ts > 0.0 else mask.last_detected_ts
+        ref = mask.last_slow_frame_ts if mask.last_slow_frame_ts > 0.0 else mask.last_detected_frame_ts
         dt = max(0.0, ts - ref)
         return math.exp(-dt / self.cfg.continuity_tau_s)
 

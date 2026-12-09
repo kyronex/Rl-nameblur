@@ -235,12 +235,12 @@ class BenchRegistry:
         state_val   = getattr(state, "name", str(state)) if state is not None else ""
         rect        = getattr(mask, "rect", ()) or ()
         conf        = getattr(mask, "confidence", 0.0)
-        created_ts  = getattr(mask, "created_ts", 0.0)
+        created_frame_ts  = getattr(mask, "created_frame_ts", 0.0)
         total_cumul = getattr(mask, "total_matches_cumul", 0)
         frames_m    = getattr(mask, "frames_matched", 0)
         last_src    = getattr(mask, "last_source", None)
-        lost_since  = getattr(mask, "lost_since_ts", None)
-        frame_id    = getattr(mask, "frame_id", -1)
+        lost_since  = getattr(mask, "lost_since_tick_frame_ts", None)
+        frame_id    = getattr(mask, "last_detected_frame_id", -1)
         hash_hist   = getattr(mask, "hash_history", None)
         scores      = getattr(mask, "scores", None)
 
@@ -253,12 +253,12 @@ class BenchRegistry:
             "rw":                  float(rect[2]) if len(rect) > 2 else 0.0,
             "rh":                  float(rect[3]) if len(rect) > 3 else 0.0,
             "confidence":          float(conf),
-            "created_ts":          float(created_ts),
+            "created_frame_ts":          float(created_frame_ts),
             "event_ts":            float(event_ts),
             "total_matches_cumul": int(total_cumul),
             "frames_matched":      int(frames_m),
             "source":              last_src if last_src is not None else None,
-            "lost_since_ts":       float(lost_since) if lost_since is not None else None,
+            "lost_since_tick_frame_ts":       float(lost_since) if lost_since is not None else None,
             "reason":              reason if reason is not None else None,
             "revived":             True if (event.value == LifecycleEvent.REVIVE.value and state_val in (MaskState.PENDING.name, MaskState.CONFIRMED.name)) else None,
             "frame_id":            int(frame_id),

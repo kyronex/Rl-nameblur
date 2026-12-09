@@ -19,14 +19,14 @@ class MaskState(Enum):
 @dataclass(frozen=True, slots=True)
 class MaskKinematics:
     """Sous-objet cinematique FAST d'un Mask — resoud le conflit slow/fast (B-05d Axe 2-b).
-    - slow (vx, vy, vw, vh, last_slow_ts) RESTE sur Mask.
+    - slow (vx, vy, vw, vh, last_slow_frame_ts) RESTE sur Mask.
     - fast ecrit UNIQUEMENT dans ce sous-objet.
-    - last_fast_ts est mis a jour quand NCC confirme ET ncc_v_gate >= 0.55 (LOT 4a-1).
+    - last_fast_frame_ts est mis a jour quand NCC confirme ET ncc_v_gate >= 0.55 (LOT 4a-1).
     Le slow ne write JAMAIS dans fast_kin.
     """
     vx_f:         float = 0.0
     vy_f:         float = 0.0
-    last_fast_ts: Optional[float] = None
+    last_fast_frame_ts: Optional[float] = None
 
 @dataclass(slots=True)
 class FastMaskView:
@@ -37,7 +37,7 @@ class FastMaskView:
     uid:              int
     rect:             tuple
     template:         Optional[np.ndarray]
-    last_detected_ts: float
+    last_detected_frame_ts: float
     vx:               float
     vy:               float
     vw:               float
@@ -45,23 +45,23 @@ class FastMaskView:
     state:            MaskState
     confidence:       float
     created_frame_id:           int            = -1
-    frame_id:           int            = -1
+    last_detected_frame_id: int            = -1
     fast_kin:  Optional[MaskKinematics] = None
     current_rect: Optional[tuple] = None
-    template_capture_ts: float         = 0.0
+    template_capture_frame_ts: float         = 0.0
     signature:          Optional[dict] = None
 
-    last_slow_ts:        float          = 0.0
+    last_slow_frame_ts:        float          = 0.0
     last_source:         str            = "unknown"
     total_matches_cumul: int            = 0
     frames_matched:      int            = 0
     fast_miss_count:     int            = 0
-    created_ts:          float          = 0.0
-    lost_since_ts:       Optional[float] = None
+    created_frame_ts:          float          = 0.0
+    lost_since_tick_frame_ts:       Optional[float] = None
     scores:              dict           = field(default_factory=dict)
     hash_history:        list           = field(default_factory=list)
 
-    # -- proprietes compat lecture: .vx_f/.vy_f/.last_fast_ts delegues a fast_kin --
+    # -- proprietes compat lecture: .vx_f/.vy_f/.last_fast_frame_ts delegues a fast_kin --
     @property
     def vx_f(self) -> float:
         return self.fast_kin.vx_f if self.fast_kin is not None else 0.0
@@ -69,8 +69,8 @@ class FastMaskView:
     def vy_f(self) -> float:
         return self.fast_kin.vy_f if self.fast_kin is not None else 0.0
     @property
-    def last_fast_ts(self) -> Optional[float]:
-        return self.fast_kin.last_fast_ts if self.fast_kin is not None else None
+    def last_fast_frame_ts(self) -> Optional[float]:
+        return self.fast_kin.last_fast_frame_ts if self.fast_kin is not None else None
 
 def serialize_scores(scores: dict) -> dict:
     """Sérialise le dict scores (hétérogène) pour export/log."""
@@ -90,10 +90,10 @@ class Mask:
     uid:                int
     rect:               tuple   # (x, y, w, h)
     last_detected_rect: tuple
-    last_detected_ts:   float
+    last_detected_frame_ts:   float
     created_frame_id:           int            = -1
-    frame_id:           int            = -1
-    last_slow_ts:       float          = 0.0
+    last_detected_frame_id: int            = -1
+    last_slow_frame_ts:       float          = 0.0
     last_source:        str            = "new"
     last_fast_rect:     Optional[tuple] = None
 
@@ -105,7 +105,7 @@ class Mask:
     # --- Cinématique fast ---
     confidence:         float          = 0.0
     template:           Optional[np.ndarray] = None
-    template_capture_ts: float         = 0.0
+    template_capture_frame_ts: float         = 0.0
     signature:          Optional[dict] = None
     fast_miss_count:    int            = 0
     fast_kin: MaskKinematics = field(default_factory=lambda: MaskKinematics())
@@ -117,13 +117,13 @@ class Mask:
     total_matches_cumul: int           = 0
 
     # --- Cycle de vie : timestamps
-    last_seen_ts:       float          = 0.0
-    lost_since_ts:      Optional[float]= None
-    created_ts:         float          = 0.0
+    last_matched_tick_frame_ts:       float          = 0.0
+    lost_since_tick_frame_ts:      Optional[float]= None
+    created_frame_ts:         float          = 0.0
 
     # --- Cycle de vie : timestamps capture (latences: mask_revive_latency_ms, mask_confirm_latency_ms) ---
-    last_seen_frame_ts:       float          = 0.0
-    lost_since_frame_ts:      Optional[float]= None
+    last_seen_detect_frame_ts:       float          = 0.0
+    lost_since_detect_frame_ts:      Optional[float]= None
 
     confirm_after:      int            = field(default=1, repr=False)
     lost_after_s:       float          = field(default=1.0, repr=False)
@@ -134,37 +134,33 @@ class Mask:
 
     def __post_init__(self):
         self.hash_history = deque(maxlen=self.hash_history_max)
-        if self.last_seen_ts == None:
-            self.last_seen_ts = self.last_detected_ts
-        if self.created_ts == None:
-            self.created_ts = self.last_detected_ts
 
     def transition(self, event: str, ts: float, detected_frame_ts: float ,reason: str = "unknown") -> MaskState:
         """Fait progresser l'état du mask en fonction d'un événement.
-            `last_seen_ts` est rafraîchi exclusivement sur `event="matched"` toute sonde mesurant l'âge du dernier match doit lire `last_seen_ts`.
+            `last_matched_tick_frame_ts` est rafraîchi exclusivement sur `event="matched"` toute sonde mesurant l'âge du dernier match doit lire `last_matched_tick_frame_ts`.
             `ts` et `detected_frame_ts` proviennent de timestamps de capture;
             les durées métier utilisent exclusivement l’horodatage de frame.
             Ne jamais mélanger les bases temporelles d’un même calcul de latence.
         """
         if event == "matched":
             bench.count("mask_transition_matched_total")
-            prev_lost_since_frame_ts = self.lost_since_frame_ts
+            prev_lost_since_detect_frame_ts = self.lost_since_detect_frame_ts
             self.frames_matched += 1
             self.total_matches_cumul += 1
-            self.last_seen_ts = ts
-            self.last_seen_frame_ts = detected_frame_ts
-            self.lost_since_ts = None
+            self.last_matched_tick_frame_ts = ts
+            self.last_seen_detect_frame_ts = detected_frame_ts
+            self.lost_since_tick_frame_ts = None
 
             if self.state == MaskState.PENDING and self.frames_matched >= self.confirm_after:
                 self.state = MaskState.CONFIRMED
                 bench.count("mask_promote_total")
-                bench.probe("mask_confirm_latency_ms", (detected_frame_ts - self.created_ts) * 1000.0)
+                bench.probe("mask_confirm_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
                 bench.emit_lifecycle(LifecycleEvent.CONFIRMED, self, reason=None)
             elif self.state == MaskState.LOST:
-                if prev_lost_since_frame_ts is not None:
-                    bench.probe("mask_revive_latency_ms", (detected_frame_ts - prev_lost_since_frame_ts) * 1000.0)
+                if prev_lost_since_detect_frame_ts is not None:
+                    bench.probe("mask_revive_latency_ms", (detected_frame_ts - prev_lost_since_detect_frame_ts) * 1000.0)
                 self.state = MaskState.CONFIRMED
-                self.last_seen_frame_ts = detected_frame_ts
+                self.last_seen_detect_frame_ts = detected_frame_ts
                 self.frames_matched = 1
                 bench.count("mask_revive_total")
                 bench.emit_lifecycle(LifecycleEvent.REVIVE, self, reason=None)
@@ -172,11 +168,11 @@ class Mask:
             bench.count("mask_transition_missing_total")
             if self.state in (MaskState.PENDING, MaskState.CONFIRMED):
                 self.state = MaskState.LOST
-                self.lost_since_ts = ts
-                self.lost_since_frame_ts = detected_frame_ts
+                self.lost_since_tick_frame_ts = ts
+                self.lost_since_detect_frame_ts = detected_frame_ts
                 self.frames_matched = 0
                 bench.count("mask_to_lost_total")
-                bench.probe("mask_lost_latency_ms", (detected_frame_ts - self.created_ts) * 1000.0)
+                bench.probe("mask_lost_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
                 bench.emit_lifecycle(LifecycleEvent.LOST, self, reason=None)
         return self.state
 
@@ -186,12 +182,12 @@ class Mask:
         """
         return FastMaskView(
             uid=self.uid,
-            frame_id=self.frame_id,
+            last_detected_frame_id=self.last_detected_frame_id,
             created_frame_id=self.created_frame_id,
             rect=self.rect,
             template=self.template,
-            template_capture_ts=self.template_capture_ts,
-            last_detected_ts=self.last_detected_ts,
+            template_capture_frame_ts=self.template_capture_frame_ts,
+            last_detected_frame_ts=self.last_detected_frame_ts,
             vx=self.vx,
             vy=self.vy,
             vw=self.vw,
@@ -201,13 +197,13 @@ class Mask:
             fast_kin=self.fast_kin,
             current_rect=self.rect,
             signature=self.signature,
-            last_slow_ts=self.last_slow_ts,
+            last_slow_frame_ts=self.last_slow_frame_ts,
             last_source=self.last_source,
             total_matches_cumul=self.total_matches_cumul,
             frames_matched=self.frames_matched,
             fast_miss_count=self.fast_miss_count,
-            created_ts=self.created_ts,
-            lost_since_ts=self.lost_since_ts,
+            created_frame_ts=self.created_frame_ts,
+            lost_since_tick_frame_ts=self.lost_since_tick_frame_ts,
             scores=dict(self.scores),
             hash_history=list(self.hash_history),
         )
@@ -223,7 +219,7 @@ class Mask:
             "ldr_y":             self.last_detected_rect[1],
             "ldr_w":             self.last_detected_rect[2],
             "ldr_h":             self.last_detected_rect[3],
-            "last_detected_ts":  round(self.last_detected_ts, 4),
+            "last_detected_frame_ts":  round(self.last_detected_frame_ts, 4),
             "last_source":       self.last_source,
             "vx":                round(self.vx, 2),
             "vy":                round(self.vy, 2),
@@ -235,8 +231,8 @@ class Mask:
             "state":             self.state.name,
             "frames_matched":    self.frames_matched,
             "total_matches_cumul":  self.total_matches_cumul,
-            "last_seen_ts":      round(self.last_seen_ts, 4),
-            "created_ts":        round(self.created_ts, 4),
-            "lost_since_ts":     round(self.lost_since_ts, 4) if self.lost_since_ts is not None else None,
+            "last_matched_tick_frame_ts":      round(self.last_matched_tick_frame_ts, 4),
+            "created_frame_ts":        round(self.created_frame_ts, 4),
+            "lost_since_tick_frame_ts":     round(self.lost_since_tick_frame_ts, 4) if self.lost_since_tick_frame_ts is not None else None,
             **serialize_signature(self.signature),
         }

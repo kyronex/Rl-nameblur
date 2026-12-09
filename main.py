@@ -82,8 +82,16 @@ def main(hooks=None):
     # ═══════════════════════════════════════════════════════
     #  LANCEMENT
     # ═══════════════════════════════════════════════════════
-    capturer = CaptureThread(source=_source, target_fps=CAPTURE_FPS, max_consecutive_errors=capture_cfg.max_consecutive_errors)
-    capturer.start()
+    capturer = CaptureThread(
+        source=_source, target_fps=CAPTURE_FPS,
+        max_consecutive_errors=capture_cfg.max_consecutive_errors,
+        expected_resolution=(capture_cfg.screen_w, capture_cfg.screen_h),
+    )
+    try:
+        capturer.start()
+    except Exception as exc:
+        log.error("[Capture] ERROR au démarrage : %s", exc)
+        raise SystemExit(1) from exc
 
     # ── Frame Dumper
     frame_dumper = None
@@ -127,7 +135,7 @@ def main(hooks=None):
             fps_frame_count       = 0
             loop_count            = 0
             timeout_count         = 0
-            last_detected_frame_ts = 0.0
+            last_detected_ts = 0.0
 
             while True:
                 # ── 1. Attente d'une nouvelle frame (triplet atomique) ──
@@ -137,7 +145,12 @@ def main(hooks=None):
                     )
                 loop_count += 1
                 if wait_status is FrameWaitStatus.STOPPED:
-                    log.info("[Capture] STOPPED (stop_reason=%s)", capturer.stop_reason)
+                    if capturer.stop_reason == "invalid_frame":
+                        log.error("[Capture] ERROR : arrêt pour frame invalide")
+                    elif capturer.stop_reason == "max_errors":
+                        log.error("[Capture] ERROR : seuil max_consecutive_errors atteint")
+                    else:
+                        log.info("[Capture] STOPPED (stop_reason=%s)", capturer.stop_reason)
                     break
                 if wait_status is FrameWaitStatus.TIMEOUT:
                     timeout_count += 1
@@ -170,7 +183,7 @@ def main(hooks=None):
                     if slow_updated:
                         last_detect_version = current_version
                         if detected_frame_ts is not None:
-                            last_detected_frame_ts = detected_frame_ts
+                            last_detected_ts = detected_frame_ts
                     if slow_updated and new_plates:
                         with bench.timer("main_match_ms"):
                             dets = [Detection(
@@ -197,7 +210,7 @@ def main(hooks=None):
                                 if new_rect is not None
                             }
                             if uid_to_rect:
-                                matched = tracker.apply_fast_detections(frame, uid_to_rect, fast_ts, last_detected_frame_ts)
+                                matched = tracker.apply_fast_detections(frame, uid_to_rect, fast_ts, last_detected_ts)
                                 updated_uids |= matched
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):

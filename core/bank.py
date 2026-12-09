@@ -5,7 +5,7 @@
 #
 # ── Schéma BankSnapshot v1.0 ──────────────────────────────────────────────────
 # bank_version         : str  ("1.0")
-# snap_ts              : float  (time.time())
+# snap_wall_ts              : float  (time.time())
 # flush_reason         : str  ("periodic" | "stop")
 # flush_frame_id       : int
 # flush_frame_ts       : float
@@ -51,19 +51,19 @@ def _mask_to_entry(mask: Mask) -> dict:
         "rw":            mask.rect[2],
         "rh":            mask.rect[3],
         "created_frame_id": _get(mask, "created_frame_id", -1),
-        "frame_id": _get(mask, "frame_id", -1),
+        "last_detected_frame_id": _get(mask, "last_detected_frame_id", -1),
         "ldr_x":         _get(mask, "last_detected_rect", (0, 0, 0, 0))[0],
         "ldr_y":         _get(mask, "last_detected_rect", (0, 0, 0, 0))[1],
         "ldr_w":         _get(mask, "last_detected_rect", (0, 0, 0, 0))[2],
         "ldr_h":         _get(mask, "last_detected_rect", (0, 0, 0, 0))[3],
-        "last_detected_ts": round(_get(mask, "last_detected_ts", 0.0), 4),
+        "last_detected_frame_ts": round(_get(mask, "last_detected_frame_ts", 0.0), 4),
         # — last_fast_rect (slow) —
         "lfr_x":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[0] if _get(mask, "last_fast_rect") is not None else None,
         "lfr_y":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[1] if _get(mask, "last_fast_rect") is not None else None,
         "lfr_w":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[2] if _get(mask, "last_fast_rect") is not None else None,
         "lfr_h":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[3] if _get(mask, "last_fast_rect") is not None else None,
-        # — last_slow_ts —
-        "last_slow_ts":  round(_get(mask, "last_slow_ts", 0.0), 4),
+        # — last_slow_frame_ts —
+        "last_slow_frame_ts":  round(_get(mask, "last_slow_frame_ts", 0.0), 4),
         # — Source —
         "last_source":   _get(mask, "last_source", "unknown"),
         # — Cinématique slow —
@@ -81,12 +81,12 @@ def _mask_to_entry(mask: Mask) -> dict:
         "frames_matched":  _get(mask, "frames_matched", 0),
         "total_matches_cumul": _get(mask, "total_matches_cumul", 0),
         # — Timestamps perf_counter —
-        "last_seen_ts":  round(_get(mask, "last_seen_ts", 0.0), 4),
-        "lost_since_ts": round(_get(mask, "lost_since_ts", None), 4) if _get(mask, "lost_since_ts") is not None else None,
-        "created_ts":    round(_get(mask, "created_ts", 0.0), 4),
+        "last_matched_tick_frame_ts":  round(_get(mask, "last_matched_tick_frame_ts", 0.0), 4),
+        "lost_since_tick_frame_ts": round(_get(mask, "lost_since_tick_frame_ts", None), 4) if _get(mask, "lost_since_tick_frame_ts") is not None else None,
+        "created_frame_ts":    round(_get(mask, "created_frame_ts", 0.0), 4),
         # — Timestamps capture —
-        "last_seen_frame_ts":    round(_get(mask, "last_seen_frame_ts", 0.0), 4),
-        "lost_since_frame_ts":   round(_get(mask, "lost_since_frame_ts", None), 4) if _get(mask, "lost_since_frame_ts") is not None else None,
+        "last_seen_detect_frame_ts":    round(_get(mask, "last_seen_detect_frame_ts", 0.0), 4),
+        "lost_since_detect_frame_ts":   round(_get(mask, "lost_since_detect_frame_ts", None), 4) if _get(mask, "lost_since_detect_frame_ts") is not None else None,
         "scores":        serialize_scores(_get(mask, "scores", {})),
         "hash_history":  list(_get(mask, "hash_history", [])),
         **serialize_signature(_get(mask, "signature", None)),
@@ -105,15 +105,15 @@ def _fast_view_to_entry(view: FastMaskView) -> dict:
         "rw":            view.rect[2],
         "rh":            view.rect[3],
         "created_frame_id": _get(view, "created_frame_id", -1),
-        "frame_id": _get(view, "frame_id", -1),
-        "last_detected_ts": round(_get(view, "last_detected_ts", 0.0), 4),
+        "last_detected_frame_id": _get(view, "last_detected_frame_id", -1),
+        "last_detected_frame_ts": round(_get(view, "last_detected_frame_ts", 0.0), 4),
         # — current_rect (fast — similaire à last_fast_rect pour Mask) —
         "lfr_x":         view.current_rect[0] if view.current_rect is not None else None,
         "lfr_y":         view.current_rect[1] if view.current_rect is not None else None,
         "lfr_w":         view.current_rect[2] if view.current_rect is not None else None,
         "lfr_h":         view.current_rect[3] if view.current_rect is not None else None,
-        # — last_slow_ts —
-        "last_slow_ts":  round(_get(view, "last_slow_ts", 0.0), 4),
+        # — last_slow_frame_ts —
+        "last_slow_frame_ts":  round(_get(view, "last_slow_frame_ts", 0.0), 4),
         # — Source —
         "last_source":   _get(view, "last_source", "unknown"),
         # — total_matches_cumul (fast a le champ, ligne 48) —
@@ -122,10 +122,10 @@ def _fast_view_to_entry(view: FastMaskView) -> dict:
         "frames_matched":  _get(view, "frames_matched", 0),
         # — fast_miss_count (fast a le champ, ligne 50) —
         "fast_miss_count": _get(view, "fast_miss_count", 0),
-        # — created_ts —
-        "created_ts":    round(_get(view, "created_ts", 0.0), 4),
-        # — lost_since_ts —
-        "lost_since_ts": round(_get(view, "lost_since_ts", None), 4) if _get(view, "lost_since_ts") is not None else None,
+        # — created_frame_ts —
+        "created_frame_ts":    round(_get(view, "created_frame_ts", 0.0), 4),
+        # — lost_since_tick_frame_ts —
+        "lost_since_tick_frame_ts": round(_get(view, "lost_since_tick_frame_ts", None), 4) if _get(view, "lost_since_tick_frame_ts") is not None else None,
         # — Cinématique slow —
         "vx":            round(_get(view, "vx", 0.0), 2),
         "vy":            round(_get(view, "vy", 0.0), 2),
@@ -138,7 +138,7 @@ def _fast_view_to_entry(view: FastMaskView) -> dict:
         # — Cinématique fast (properties déléguées à fast_kin) —
         "vx_f":          round(view.vx_f, 2),          # propriété ligne 54
         "vy_f":          round(view.vy_f, 2),          # propriété ligne 57
-        "last_fast_ts":  round(view.last_fast_ts, 4) if view.last_fast_ts is not None else None,  # propriété
+        "last_fast_frame_ts":  round(view.last_fast_frame_ts, 4) if view.last_fast_frame_ts is not None else None,  # propriété
 
         "scores":        serialize_scores(_get(view, "scores", {})),
         "hash_history":  list(_get(view, "hash_history", [])),
@@ -202,7 +202,7 @@ class Bank:
             return
         self._pending.append({
             "bank_version":        "1.0",
-            "snap_ts":             time.time(),
+            "snap_wall_ts":             time.time(),
             "flush_reason":        "periodic",
             "flush_frame_id":            frame_id,
             "flush_frame_ts":            frame_ts,

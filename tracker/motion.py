@@ -15,10 +15,10 @@ Sondes bench (9) :
     motion_staleness_capped  — count branche dt > dt_cap (predict)
 
 Sonde `motion_staleness_slow_ms` :
-    Mesure le délai entre la dernière détection slow d'un mask (`last_slow_ts`) et l'instant de prédiction (`now`), en ms.
+    Mesure le délai entre la dernière détection slow d'un mask (`last_slow_frame_ts`) et l'instant de prédiction (`now`), en ms.
     Alimentée UNIQUEMENT depuis `predict_position` (1×/mask non matché/tick) — pas depuis `compute_predicted_rect` qui est appelée N×M fois par l'associator pour le gating IoU.
 
-    Sémantique : fraîcheur de la dernière détection slow, PAS fraîcheur du suivi global. Le fast tracker rafraîchit `last_seen_ts` mais pas `last_slow_ts` — un mask correctement suivi par le fast peut avoir un `motion_staleness_slow_ms` élevé sans que ce soit un problème.
+    Sémantique : fraîcheur de la dernière détection slow, PAS fraîcheur du suivi global. Le fast tracker rafraîchit `last_matched_tick_frame_ts` mais pas `last_slow_frame_ts` — un mask correctement suivi par le fast peut avoir un `motion_staleness_slow_ms` élevé sans que ce soit un problème.
 
     Usage diagnostique : détection des masks "orphelins du slow" (maintenus uniquement par le fast) et calibration du seuil `mask_lost_after_s` (B-04c).
 """
@@ -37,7 +37,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
     """
     with bench.timer("motion_apply_ms"):
         # ── Sonde motion_residual_px (avant toute mutation) ──
-        if source == "slow" and mask.last_slow_ts > 0.0:
+        if source == "slow" and mask.last_slow_frame_ts > 0.0:
             px_rect = compute_predicted_rect(mask, detect_ts, config, negative_dt_counter)
             pcx = px_rect[0] + px_rect[2] / 2.0
             pcy = px_rect[1] + px_rect[3] / 2.0
@@ -54,7 +54,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
         if (abs(nx - ox) < dead_zone and abs(ny - oy) < dead_zone
                 and abs(nw - ow) < dead_zone and abs(nh - oh) < dead_zone):
             mask.fast_miss_count = 0
-            mask.last_detected_ts = detect_ts
+            mask.last_detected_frame_ts = detect_ts
             mask.last_source = source
             if source == "slow":
                 mask.vx = 0.0
@@ -63,19 +63,19 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
                 mask.vh = 0.0
                 bench.probe("motion_velocity_pps", 0.0)
                 mask.last_detected_rect = new_rect
-                mask.last_slow_ts = detect_ts
+                mask.last_slow_frame_ts = detect_ts
             return
         # ── Vélocité : uniquement sur détections slow ──
         if source == "slow":
             lx, ly, lw, lh = mask.last_detected_rect
-            if mask.last_slow_ts <= 0.0:
+            if mask.last_slow_frame_ts <= 0.0:
                 dt = 0.0
             else:
-                dt = detect_ts - mask.last_slow_ts
+                dt = detect_ts - mask.last_slow_frame_ts
                 if dt < 0.0 and negative_dt_counter is not None:
                     negative_dt_counter.increment()
             # Sonde motion_dt_slow_ms (émission inconditionnelle si ref slow antérieure)
-            if mask.last_slow_ts > 0.0:
+            if mask.last_slow_frame_ts > 0.0:
                 bench.probe("motion_dt_slow_ms", dt * 1000.0)
             if dt > 0.001:
                 delta_x = nx - lx
@@ -123,7 +123,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
                     mask.vh = raw_vh
                     bench.probe("motion_velocity_pps", (raw_vx ** 2 + raw_vy ** 2) ** 0.5)
         elif source == "fast":
-            mask.fast_kin = MaskKinematics(vx_f=vx_f,vy_f=vy_f,last_fast_ts=detect_ts)
+            mask.fast_kin = MaskKinematics(vx_f=vx_f,vy_f=vy_f)
             mask.last_fast_rect = new_rect
         # ── EMA smoothing ──
         alpha = config.smooth_alpha
@@ -133,26 +133,26 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
         sh = oh + alpha * (nh - oh)
         mask.rect = (sx, sy, sw, sh)
         mask.fast_miss_count = 0
-        mask.last_detected_ts = detect_ts
+        mask.last_detected_frame_ts = detect_ts
         mask.last_source = source
         if source == "slow":
             mask.last_detected_rect = new_rect
-            mask.last_slow_ts = detect_ts
+            mask.last_slow_frame_ts = detect_ts
 
 def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCounter = None):
     """
     Version PURE de la prédiction : retourne le rect prédit à `ts` sans muter le mask et SANS alimenter de sonde.
     Sélection de source :
-        - triplet FAST  (last_fast_rect + fast_kin.last_fast_ts + vx_f/vy_f) si fast_kin.last_fast_ts > last_slow_ts ET last_fast_rect is not None
-        - triplet SLOW  (last_detected_rect + last_slow_ts + vx/vy/vw/vh) sinon.
+        - triplet FAST  (last_fast_rect + fast_kin.last_fast_frame_ts + vx_f/vy_f) si fast_kin.last_fast_frame_ts > last_slow_frame_ts ET last_fast_rect is not None
+        - triplet SLOW  (last_detected_rect + last_slow_frame_ts + vx/vy/vw/vh) sinon.
     Les deux bases temporelles ne sont JAMAIS mélangées dans un même calcul.
     """
     # ── Bascule FAST : triplet 100% cohérent (rect+temps+vitesse tous fast) ──
     if (mask.fast_kin is not None
-            and mask.fast_kin.last_fast_ts is not None
-            and mask.fast_kin.last_fast_ts > mask.last_slow_ts
+            and mask.fast_kin.last_fast_frame_ts is not None
+            and mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts
             and mask.last_fast_rect is not None):
-        dt = ts - mask.fast_kin.last_fast_ts
+        dt = ts - mask.fast_kin.last_fast_frame_ts
         if dt < 0.0 and negative_dt_counter is not None:
             negative_dt_counter.increment()
         dt_capped = max(0.0, min(dt, config.dt_cap))
@@ -163,9 +163,9 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
                 lw,          # pas de vitesse taille en fast → dimensions figées à l'ancre
                 lh)
     # ── Triplet SLOW
-    if mask.last_slow_ts <= 0.0:
+    if mask.last_slow_frame_ts <= 0.0:
         return mask.rect
-    dt = ts - mask.last_slow_ts
+    dt = ts - mask.last_slow_frame_ts
     if dt < 0.0 and negative_dt_counter is not None:
         negative_dt_counter.increment()
     dt_capped = max(0.0, min(dt, config.dt_cap))
@@ -184,8 +184,8 @@ def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter:
     """
     with bench.timer("motion_predict_ms"):
         # ── Sonde staleness_slow (alimentée UNIQUEMENT ici) ──
-        if mask.last_slow_ts > 0.0:
-            dt = now - mask.last_slow_ts
+        if mask.last_slow_frame_ts > 0.0:
+            dt = now - mask.last_slow_frame_ts
             if dt < 0.0 and negative_dt_counter is not None:
                 negative_dt_counter.increment()
             dt_abs_ms = max(0.0, dt) * 1000.0
@@ -197,8 +197,8 @@ def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter:
         x, y, w, h = compute_predicted_rect(mask, now, config, negative_dt_counter)
         # Bascule source (même condition que compute_predicted_rect L148-150)
         if (mask.fast_kin is not None
-                and mask.fast_kin.last_fast_ts is not None
-                and mask.fast_kin.last_fast_ts > mask.last_slow_ts
+                and mask.fast_kin.last_fast_frame_ts is not None
+                and mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts
                 and mask.last_fast_rect is not None):
             bench.count("motion_predict_source_fast")
         else:

@@ -25,10 +25,13 @@ class CaptureThread:
     """Capture en continu avec publication atomique (P05.7.1 : GrabStatus,
     horodatage dans la source et gestion des erreurs consécutives)."""
 
-    def __init__(self, source: CaptureSource, target_fps: int,max_consecutive_errors: int) -> None:
+    def __init__(self, source: CaptureSource, target_fps: int, max_consecutive_errors: int,
+                 expected_resolution: Tuple[int, int]) -> None:
         if max_consecutive_errors < 1:
             raise ValueError(f"max_consecutive_errors doit être >= 1 (reçu {max_consecutive_errors})")
         self._source: CaptureSource = source
+        self._expected_resolution = expected_resolution
+        self._initial_result: Optional[GrabResult] = None
         self._target_fps: int = target_fps
         self._latest_frame: Optional[np.ndarray] = None
         self._latest_ts: float = 0.0
@@ -46,6 +49,26 @@ class CaptureThread:
 
     def start(self) -> None:
         self._source.start(target_fps=self._target_fps)
+        announced = self._source.resolution
+        if announced is None:
+            # Async sources (DXCam/WGC) announce actual size with their first frame.
+            deadline = time.perf_counter() + cfg.get("capture.probe_timeout_s", 3.0)
+            while announced is None and time.perf_counter() < deadline:
+                result = self._source.grab()
+                if result.status is GrabStatus.CLOSED:
+                    break
+                if result.status is GrabStatus.OK:
+                    announced = self._source.resolution
+                    if announced is not None:
+                        self._initial_result = result
+                        break
+                time.sleep(0.005)
+        if announced is None or announced != self._expected_resolution:
+            self._source.stop()
+            self.stop_reason = "invalid_frame"
+            log.error("[CaptureThread] Résolution source invalide au démarrage : attendue=%s annoncée=%s",
+                      self._expected_resolution, announced)
+            raise RuntimeError("Résolution source absente ou différente de la configuration écran")
         with self._frame_condition:
             self._running = True
             self.stop_reason = None
@@ -81,6 +104,18 @@ class CaptureThread:
                     return FrameWaitStatus.TIMEOUT, self._frame_id, self._latest_ts, self._latest_frame
                 self._frame_condition.wait(remaining)
 
+    def _validate_frame(self, frame: Optional[np.ndarray]) -> Optional[str]:
+        if not isinstance(frame, np.ndarray):
+            return "frame absente ou non numpy.ndarray"
+        if frame.dtype != np.uint8:
+            return f"dtype {frame.dtype}, attendu uint8"
+        if frame.ndim != 3 or frame.shape[2] != 3:
+            return f"shape {frame.shape}, attendu (H, W, 3)"
+        actual_resolution = (frame.shape[1], frame.shape[0])
+        if actual_resolution != self._expected_resolution:
+            return f"résolution frame {actual_resolution}, attendue {self._expected_resolution}"
+        return None
+
     def _publish(self, frame: np.ndarray, ts: float) -> None:
         frame = frame.copy()
         frame.flags.writeable = False
@@ -108,10 +143,15 @@ class CaptureThread:
         source_name = self._source.name
 
         consecutive_errors = 0
+        last_invalid_cause = None
         while self._running:
             try:
-                with bench.timer("capture_frame_ms"):
-                    result = self._source.grab()
+                if self._initial_result is not None:
+                    result = self._initial_result
+                    self._initial_result = None
+                else:
+                    with bench.timer("capture_frame_ms"):
+                        result = self._source.grab()
             except Exception:
                 log.exception("[CaptureThread] Exception non gérée par grab() (source=%s)", source_name)
                 result = GrabResult(GrabStatus.ERROR, None, None)
@@ -122,7 +162,9 @@ class CaptureThread:
                 continue
             if result.status is GrabStatus.ERROR:
                 bench.count("capture_error")
-                log.error("[CaptureThread] Erreur de capture (source=%s)", source_name)
+                if last_invalid_cause != "erreur signalée par la source":
+                    log.error("[CaptureThread] Erreur de capture (source=%s)", source_name)
+                    last_invalid_cause = "erreur signalée par la source"
                 consecutive_errors += 1
                 if consecutive_errors >= self._max_consecutive_errors:
                     log.error(
@@ -145,22 +187,30 @@ class CaptureThread:
                     self._frame_condition.notify_all()
                 continue
 
-            consecutive_errors = 0
             frame = result.frame
             ts = result.frame_ts
-            if frame is None or ts is None:
-                # Defensive handling: malformed OK results violate GrabResult contract.
-                log.error("[CaptureThread] Résultat OK incomplet (source=%s)", source_name)
+            cause = self._validate_frame(frame)
+            if cause is None and (frame is None or ts is None):
+                cause = "résultat OK incomplet (frame ou frame_ts absent)"
+            announced = self._source.resolution
+            if cause is None and announced is not None and announced != self._expected_resolution:
+                cause = f"résolution annoncée {announced}, attendue {self._expected_resolution}"
+            if cause is not None:
+                if cause != last_invalid_cause:
+                    log.error("[CaptureThread] Frame rejetée (source=%s) : %s", source_name, cause)
+                    last_invalid_cause = cause
                 bench.count("capture_error")
                 consecutive_errors += 1
                 if consecutive_errors >= self._max_consecutive_errors:
+                    log.error("[CaptureThread] Arrêt après %d frames invalides consécutives (max=%d)",
+                              consecutive_errors, self._max_consecutive_errors)
                     with self._frame_condition:
-                        if self.stop_reason is None:
-                            self.stop_reason = "max_errors"
+                        self.stop_reason = "invalid_frame"
                         self._running = False
                         self._frame_condition.notify_all()
                 continue
 
+            # Seule une frame validée remet à zéro le streak.
             consecutive_errors = 0
             _diag_count += 1
             _diag_elapsed = time.perf_counter() - _diag_t0

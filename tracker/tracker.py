@@ -87,12 +87,12 @@ class Tracker:
                 mask.confidence = det.confidence
                 if det.template is not None:
                     mask.template = det.template
-                    mask.template_capture_ts = detected_frame_ts
+                    mask.template_capture_frame_ts = detected_frame_ts
                 if det.scores:
                     mask.scores = det.scores
                 if det.signature is not None:
                     mask.signature = det.signature
-                mask.frame_id = det.frame_id
+                mask.last_detected_frame_id = det.frame_id
                 bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, reason="slow_detections")
                 self.registry.mark_matched(mask.uid, ts=ts,detected_frame_ts=detected_frame_ts,source="slow")
                 matched_uids.add(mask.uid)
@@ -100,12 +100,12 @@ class Tracker:
             created_uids = set()
             for det_idx in unmatched_dets:
                 det = det_objects[det_idx]
-                mask = self.registry.create(det.rect, ts, source=det.source,detected_frame_ts=detected_frame_ts,frame_id=det.frame_id,created_frame_id=det.frame_id)
+                mask = self.registry.create(det.rect, ts, source=det.source,detected_frame_ts=detected_frame_ts,last_detected_frame_id=det.frame_id,created_frame_id=det.frame_id)
                 if det.phash is not None:
                     mask.hash_history.append(det.phash)
                 mask.confidence = det.confidence
                 mask.template = det.template
-                mask.template_capture_ts = detected_frame_ts
+                mask.template_capture_frame_ts = detected_frame_ts
                 mask.scores = det.scores
                 mask.signature = det.signature
                 bench.emit_lifecycle(LifecycleEvent.CREATED, mask, reason=None)
@@ -132,9 +132,9 @@ class Tracker:
                     continue  # mask purgé entre-temps côté slow
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
-                drift = fast_ts - mask.last_slow_ts if mask.last_slow_ts > 0 else float('inf')
+                drift = fast_ts - mask.last_slow_frame_ts if mask.last_slow_frame_ts > 0 else float('inf')
                 # Un résultat Fast antérieur à la dernière référence Slow est obsolète.
-                if mask.last_slow_ts > 0 and not is_elapsed(fast_ts, mask.last_slow_ts, 0.0):
+                if mask.last_slow_frame_ts > 0 and not is_elapsed(fast_ts, mask.last_slow_frame_ts, 0.0):
                     self.negative_dt_counter.increment()
                     drift_skipped += 1
                     continue

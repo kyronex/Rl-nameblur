@@ -41,7 +41,7 @@ class LifecycleRecord(TypedDict, total=False):
     confidence:         float
 
     # ── Timestamps ──────────────────────────────────────────────
-    created_ts:         float   # mask.created_ts : horloge monotone (perf_counter), capture/frame; base des latences métier
+    created_frame_ts:         float   # mask.created_frame_ts : horloge monotone (perf_counter), capture/frame; base des latences métier
     event_ts:           float   # horloge monotone (perf_counter), diagnostic uniquement
 
     # ── Compteurs de匹配 cumulés ───────────────────────────────
@@ -55,7 +55,7 @@ class LifecycleRecord(TypedDict, total=False):
 
     # ── Contexte LOST ───────────────────────────────────────────
     # Positionné pour CONFIRMED/LOST/REVIVE/EXPIRED ; None pour CREATED
-    lost_since_ts:       Optional[float]
+    lost_since_tick_frame_ts:       Optional[float]
 
     # ── Raison de l'événement (optionnel) ─────────────────────
     reason:             Optional[str]

@@ -63,7 +63,7 @@ class MaskRegistry:
                 uid=uid,
                 rect=rect,
                 last_detected_rect=rect,
-                last_detected_ts=ts,
+                last_detected_frame_ts=ts,
                 last_source=source,
                 confidence=kwargs.pop("confidence", 1.0),
                 confirm_after=self.cfg.confirm_after,
@@ -71,10 +71,10 @@ class MaskRegistry:
                 hash_history_max=self.cfg.hash_history_max,
                 state=initial_state,
                 frames_matched=1,
-                last_seen_ts=_frame_ts,
-                last_seen_frame_ts=_frame_ts,
-                created_ts=_frame_ts,
-                lost_since_ts=None,
+                last_matched_tick_frame_ts=_frame_ts,
+                last_seen_detect_frame_ts=_frame_ts,
+                created_frame_ts=_frame_ts,
+                lost_since_tick_frame_ts=None,
                 **kwargs,
             )
             added = self._add(mask)
@@ -98,7 +98,7 @@ class MaskRegistry:
             _frame_ts = detected_frame_ts
             mask.transition("matched", ts, detected_frame_ts=_frame_ts)
             if source == "slow":
-                mask.last_slow_ts = ts
+                mask.last_slow_frame_ts = ts
 
     # ── expiration ────────────────────────────────────────
     def tick_and_expire(self,ts: float,updated_uids: set = None,detected_frame_ts: float = None) -> List[Mask]:
@@ -129,17 +129,17 @@ class MaskRegistry:
                 if not is_matched_this_tick:
                     # Transition vers LOST si hors-vue depuis trop longtemps
                     if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
-                        if ts < mask.last_seen_ts:
+                        if ts < mask.last_matched_tick_frame_ts:
                             self.negative_dt_counter.increment()
-                        if is_elapsed(ts, mask.last_seen_ts, mask.lost_after_s):
+                        if is_elapsed(ts, mask.last_matched_tick_frame_ts, mask.lost_after_s):
                             mask.transition("missing", ts, detected_frame_ts=detected_frame_ts)
                             bench.count("registry_lost_total")
 
                 # Purge des LOST trop vieux (qu'ils aient été ré-évalués ce tick ou non)
-                if mask.state == MaskState.LOST and mask.lost_since_ts is not None:
-                    if ts < mask.lost_since_ts:
+                if mask.state == MaskState.LOST and mask.lost_since_tick_frame_ts is not None:
+                    if ts < mask.lost_since_tick_frame_ts:
                         self.negative_dt_counter.increment()
-                    if is_elapsed(ts, mask.lost_since_ts, expire_after_lost_s):
+                    if is_elapsed(ts, mask.lost_since_tick_frame_ts, expire_after_lost_s):
                         expired.append(mask)
                         del self._masks[mask.uid]
                         bench.count("registry_expire_total")
@@ -165,7 +165,7 @@ class MaskRegistry:
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return False
             if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
-                mask.transition("missing", ts, mask.last_seen_frame_ts , reason=reason)
+                mask.transition("missing", ts, mask.last_seen_detect_frame_ts , reason=reason)
                 bench.count("registry_force_lost_total")
                 return True
             return False
@@ -180,7 +180,7 @@ class MaskRegistry:
                 0 if m.state == MaskState.LOST else
                 1 if m.state == MaskState.PENDING else
                 2
-            ) * 1e9 - m.last_seen_ts,
+            ) * 1e9 - m.last_matched_tick_frame_ts,
         )
         log.warning(
             f"[Registry] Éjection mask {worst.uid} "
