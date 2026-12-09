@@ -40,6 +40,7 @@ class FrameDumperWriter:
 
         # 3 compteurs contractuels
         self._ring_miss_count: int = 0
+        self.missing_frame_count: int = 0
         self._queue_drop_count: int = 0
         self._skip_invalid_frame_id: int = 0
 
@@ -77,7 +78,7 @@ class FrameDumperWriter:
         if not self._running:
             return
         for event in events:
-            frame_id: int = event.get("frame_id", -1)
+            frame_id: int = event.get("event_frame_id", -1)
             if frame_id == -1:
                 self._skip_invalid_frame_id += 1
                 continue
@@ -97,6 +98,8 @@ class FrameDumperWriter:
         frame = self._capture.get_ring_frame(frame_id)
         if frame is None:
             self._ring_miss_count += 1
+            self.missing_frame_count += 1
+            log.warning("event frame_id=%d is no longer available in capture ring", frame_id)
             return
 
         try:
@@ -137,6 +140,7 @@ class FrameDumperWriter:
     def stats(self) -> dict:
         return {
             "ring_miss": self._ring_miss_count,
+            "missing_frame_count": self.missing_frame_count,
             "queue_drop": self._queue_drop_count,
             "skip_invalid_frame_id": self._skip_invalid_frame_id,
             "written": self._count_written,

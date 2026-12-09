@@ -135,7 +135,7 @@ class Mask:
     def __post_init__(self):
         self.hash_history = deque(maxlen=self.hash_history_max)
 
-    def transition(self, event: str, ts: float, detected_frame_ts: float ,reason: str = "unknown") -> MaskState:
+    def transition(self, event: str, ts: float, detected_frame_ts: float, event_frame_id: int, reason: str = "unknown") -> MaskState:
         """Fait progresser l'état du mask en fonction d'un événement.
             `last_matched_tick_frame_ts` est rafraîchi exclusivement sur `event="matched"` toute sonde mesurant l'âge du dernier match doit lire `last_matched_tick_frame_ts`.
             `ts` et `detected_frame_ts` proviennent de timestamps de capture;
@@ -155,7 +155,7 @@ class Mask:
                 self.state = MaskState.CONFIRMED
                 bench.count("mask_promote_total")
                 bench.probe("mask_confirm_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
-                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, self, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, self, event_frame_id=event_frame_id, reason=None)
             elif self.state == MaskState.LOST:
                 if prev_lost_since_detect_frame_ts is not None:
                     bench.probe("mask_revive_latency_ms", (detected_frame_ts - prev_lost_since_detect_frame_ts) * 1000.0)
@@ -163,7 +163,7 @@ class Mask:
                 self.last_seen_detect_frame_ts = detected_frame_ts
                 self.frames_matched = 1
                 bench.count("mask_revive_total")
-                bench.emit_lifecycle(LifecycleEvent.REVIVE, self, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.REVIVE, self, event_frame_id=event_frame_id, reason=None)
         elif event == "missing":
             bench.count("mask_transition_missing_total")
             if self.state in (MaskState.PENDING, MaskState.CONFIRMED):
@@ -173,7 +173,7 @@ class Mask:
                 self.frames_matched = 0
                 bench.count("mask_to_lost_total")
                 bench.probe("mask_lost_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
-                bench.emit_lifecycle(LifecycleEvent.LOST, self, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.LOST, self, event_frame_id=event_frame_id, reason=None)
         return self.state
 
     def to_fast_view(self) -> FastMaskView:

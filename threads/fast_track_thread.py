@@ -29,13 +29,13 @@ class _FastLifecyclePayload:
 
     LifecycleEvent values: CREATED, CONFIRMED, LOST, REVIVE, EXPIRED, EVICTED
     """
-    def __init__(self, view: FastMaskView, source: str = "fast"):
+    def __init__(self, view: FastMaskView, event_frame_id: int, source: str = "fast"):
         self.uid                = view.uid
         self.state              = view.state
         self.rect               = view.rect
         self.confidence         = view.confidence
         self.created_frame_id   = view.created_frame_id
-        self.frame_id           = view.last_detected_frame_id
+        self.event_frame_id     = event_frame_id
         self.total_matches_cumul = 0   # fast thread doesn't track cumul
         self.frames_matched     = 0    # fast thread doesn't track per-frame
         self.last_source             = source
@@ -278,7 +278,7 @@ class FastTrackThread:
                             if last_state.get("of_fail_streak", 0) >= OF_FAIL_STREAK_STALE:
                                 last_state["stale"] += 1
                                 if last_state["stale"] > max_stale:
-                                    bench.emit_lifecycle(LifecycleEvent.LOST,_FastLifecyclePayload(v, source="fast"),reason="of_streak_expire")
+                                    bench.emit_lifecycle(LifecycleEvent.LOST, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="of_streak_expire")
                                 else:
                                     bench.count("F_of_streak_skip_total")
                                     bench.note("F_of_streak_skip_uid", v.uid)
@@ -345,7 +345,7 @@ class FastTrackThread:
                                 results.append((v.uid, ncc_rect, score,last_state.get("vx_f", 0.0),last_state.get("vy_f", 0.0),replace(v, current_rect=ncc_rect, confidence=score,last_source="fast",last_detected_frame_id=frame_id)))
                                 v.current_rect = ncc_rect
                                 # ── Lifecycle: NCC a confirmé le mask (source=fast) ──
-                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, source="fast"), reason="ncc_fast")
+                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="ncc_fast")
                             elif ncc_bypassed:
                                 last_state["bypass_streak"] = last_state.get("bypass_streak", 0) + 1
                                 bench.count("F_bypass_consecutive_total")
@@ -354,7 +354,7 @@ class FastTrackThread:
                                 #log.info(f"last_state[bypass_streak]={plop} snap.bypass_streak_max={snap.bypass_streak_max}")
                                 if last_state["bypass_streak"] >= snap.bypass_streak_max:
                                     if self.registry is not None:
-                                        self.registry.force_lost(v.uid, frame_ts, reason="bypass_streak_exhausted")
+                                        self.registry.force_lost(v.uid, frame_ts, event_frame_id=frame_id, reason="bypass_streak_exhausted")
                                     bench.count("F_bypass_forced_lost_total")
                                     continue
                                 # PATCH 4 : chemin bypass — propagation vitesse OF
@@ -365,7 +365,7 @@ class FastTrackThread:
                                 last_state["ts"]    = frame_ts
                                 results.append((v.uid, candidate_rect, 1.0,last_state.get("vx_f", 0.0), last_state.get("vy_f", 0.0),replace(v, current_rect=candidate_rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id)))
                                 v.current_rect = candidate_rect
-                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, source="fast"), reason="of_bypass")
+                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="of_bypass")
                             else:
                                 if (v.template is not None and v.template_capture_frame_ts > 0
                                         and of_succeeded and last_state.get("of_fail_streak", 0) == 0):
@@ -381,7 +381,7 @@ class FastTrackThread:
                                 last_state["stale"] += 1
                                 if last_state["stale"] > max_stale:
                                     # ── Lifecycle: mask expiré en stale (source=fast) ──
-                                    bench.emit_lifecycle(LifecycleEvent.LOST, _FastLifecyclePayload(v, source="fast"), reason="stale_expire")
+                                    bench.emit_lifecycle(LifecycleEvent.LOST, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="stale_expire")
                                 else:
                                     bench.count("F_ncc_stale_skipped_total")
                                     bench.note("F_ncc_stale_skip_uid", v.uid)

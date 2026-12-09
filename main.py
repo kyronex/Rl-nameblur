@@ -210,11 +210,12 @@ def main(hooks=None):
                                 if new_rect is not None
                             }
                             if uid_to_rect:
-                                matched = tracker.apply_fast_detections(frame, uid_to_rect, fast_ts, last_detected_ts)
+                                uid_to_event_frame_id = {view.uid: view.last_detected_frame_id for view in fast_views}
+                                matched = tracker.apply_fast_detections(frame, uid_to_rect, fast_ts, last_detected_ts, uid_to_event_frame_id)
                                 updated_uids |= matched
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):
-                        confirmed_masks = tracker.tick(frame_ts, updated_uids, frame_ts)
+                        confirmed_masks = tracker.tick(frame_ts, frame_id, updated_uids, frame_ts)
 
                     # ── 4bis. Bank (observation passive) ──
                     bank.add_observation(

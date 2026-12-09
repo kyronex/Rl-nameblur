@@ -217,7 +217,9 @@ class BenchRegistry:
                 out[str(k)] = self._jsonable_val(v)
         return out
 
-    def emit_lifecycle(self, event: str, mask, reason: str | None = None):
+    def emit_lifecycle(self, event: str, mask, event_frame_id: int, reason: str | None = None):
+        if type(event_frame_id) is not int or event_frame_id < 0:
+            raise ValueError("event_frame_id must be a non-negative int")
         from core.mask import MaskState
         """Émet un événement lifecycle pour un mask.
         Tous les champs du record sont peuplés conformément à LifecycleRecord (lifecycle.py).
@@ -229,7 +231,7 @@ class BenchRegistry:
         except Exception:
             mask_id = int(mask) if mask is not None else 0
 
-        # Diagnostic wall-independent monotonic event stamp (exception to frame_ts); revisit in L2.2.
+        # event_ts is a diagnostic perf_counter stamp only, not a frame/business timestamp.
         event_ts    = time.perf_counter()
         state       = getattr(mask, "state", None)
         state_val   = getattr(state, "name", str(state)) if state is not None else ""
@@ -261,7 +263,7 @@ class BenchRegistry:
             "lost_since_tick_frame_ts":       float(lost_since) if lost_since is not None else None,
             "reason":              reason if reason is not None else None,
             "revived":             True if (event.value == LifecycleEvent.REVIVE.value and state_val in (MaskState.PENDING.name, MaskState.CONFIRMED.name)) else None,
-            "frame_id":            int(frame_id),
+            "event_frame_id":      event_frame_id,
             "scores":              self._jsonable_scores(scores) if scores else {},
             "hash_history":        list(hash_hist or []),
         }

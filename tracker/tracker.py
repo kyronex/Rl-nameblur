@@ -93,14 +93,14 @@ class Tracker:
                 if det.signature is not None:
                     mask.signature = det.signature
                 mask.last_detected_frame_id = det.frame_id
-                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, reason="slow_detections")
-                self.registry.mark_matched(mask.uid, ts=ts,detected_frame_ts=detected_frame_ts,source="slow")
+                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, event_frame_id=det.frame_id, reason="slow_detections")
+                self.registry.mark_matched(mask.uid, ts=ts, event_frame_id=det.frame_id, detected_frame_ts=detected_frame_ts, source="slow")
                 matched_uids.add(mask.uid)
             # ── 4. Nouveaux masks ──
             created_uids = set()
             for det_idx in unmatched_dets:
                 det = det_objects[det_idx]
-                mask = self.registry.create(det.rect, ts, source=det.source,detected_frame_ts=detected_frame_ts,last_detected_frame_id=det.frame_id,created_frame_id=det.frame_id)
+                mask = self.registry.create(det.rect, ts, event_frame_id=det.frame_id, source=det.source,detected_frame_ts=detected_frame_ts,last_detected_frame_id=det.frame_id,created_frame_id=det.frame_id)
                 if det.phash is not None:
                     mask.hash_history.append(det.phash)
                 mask.confidence = det.confidence
@@ -108,13 +108,13 @@ class Tracker:
                 mask.template_capture_frame_ts = detected_frame_ts
                 mask.scores = det.scores
                 mask.signature = det.signature
-                bench.emit_lifecycle(LifecycleEvent.CREATED, mask, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.CREATED, mask, event_frame_id=det.frame_id, reason=None)
                 if mask.state == MaskState.CONFIRMED:
-                    bench.emit_lifecycle(LifecycleEvent.CONFIRMED, mask, reason=None)
+                    bench.emit_lifecycle(LifecycleEvent.CONFIRMED, mask, event_frame_id=det.frame_id, reason=None)
                 created_uids.add(mask.uid)
             return matched_uids, created_uids
 
-    def apply_fast_detections(self,frame: np.ndarray,uid_to_rect: dict,fast_ts: float,detected_frame_ts: float = None) -> set:
+    def apply_fast_detections(self,frame: np.ndarray,uid_to_rect: dict,fast_ts: float,detected_frame_ts: float,uid_to_event_frame_id: dict[int, int]) -> set:
         """
         Commit direct des résultats du fast tracker
         """
@@ -130,6 +130,7 @@ class Tracker:
                 mask = self.registry.get(uid)
                 if mask is None:
                     continue  # mask purgé entre-temps côté slow
+                event_frame_id = uid_to_event_frame_id[uid]
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
                 drift = fast_ts - mask.last_slow_frame_ts if mask.last_slow_frame_ts > 0 else float('inf')
@@ -152,8 +153,8 @@ class Tracker:
                 clamped_rect = (x, y, w, h)
                 # Pipeline de mutation strictement aligné sur la branche `matched` de apply_detections (source="fast" → skip phash, pas de template/scores)
                 apply_detection(mask, clamped_rect, fast_ts, "fast", self.cfg, vx_f=vx_f, vy_f=vy_f, negative_dt_counter=self.negative_dt_counter)
-                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, reason="fast_detections")
-                self.registry.mark_matched(mask.uid, ts=fast_ts,detected_frame_ts=detected_frame_ts,source="fast")
+                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, event_frame_id=event_frame_id, reason="fast_detections")
+                self.registry.mark_matched(mask.uid, ts=fast_ts, event_frame_id=event_frame_id, detected_frame_ts=detected_frame_ts, source="fast")
                 matched_uids.add(mask.uid)
             if drift_skipped:
                 bench.count("tracker_fast_drift_skipped", drift_skipped)
@@ -169,7 +170,7 @@ class Tracker:
                     #log.warning(f"[FAST-APPLY] drift dégradé : {drift_skipped}/{len(uid_to_rect)} "f"max_drift={drift_max_seen:.1f}s")
             return matched_uids
 
-    def tick(self,ts: float = None,updated_uids: set = None,detected_frame_ts: float = None) -> list:
+    def tick(self,ts: float,event_frame_id: int,updated_uids: set = None,detected_frame_ts: float = None) -> list:
         """
         À appeler chaque frame : predict inertiel + TTL + purge.
         Returns: list[Mask] CONFIRMED.
@@ -187,7 +188,7 @@ class Tracker:
                 if mask.state == MaskState.LOST:
                     continue
                 predict_position(mask, ts, self.cfg.screen_w, self.cfg.screen_h, self.cfg, self.negative_dt_counter)
-            expired = self.registry.tick_and_expire(ts, updated_uids=updated_uids,detected_frame_ts=detected_frame_ts)
+            expired = self.registry.tick_and_expire(ts, event_frame_id=event_frame_id, updated_uids=updated_uids, detected_frame_ts=detected_frame_ts)
             bench.gauge("negative_dt_total", self.negative_dt_counter.total)
             bench.gauge("missing_ts_total", self.missing_ts_counter.total)
 

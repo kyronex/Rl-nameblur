@@ -38,15 +38,15 @@ class MaskRegistry:
         return uid in self._masks
 
     # ── CRUD ──────────────────────────────────────────────
-    def _add(self, mask: Mask) -> Mask:
+    def _add(self, mask: Mask, event_frame_id: int) -> Mask:
         if mask.uid in self._masks:
             raise ValueError(f"uid {mask.uid} déjà présent")
         if len(self._masks) >= self.cfg.max_masks:
-            self._evict_one()
+            self._evict_one(event_frame_id)
         self._masks[mask.uid] = mask
         return mask
 
-    def create(self, rect: tuple, ts: float, source: str = "slow",detected_frame_ts: float = None,**kwargs) -> Mask:
+    def create(self, rect: tuple, ts: float, event_frame_id: int, source: str = "slow",detected_frame_ts: float = None,**kwargs) -> Mask:
         with self._lock:
             if ts is None or detected_frame_ts is None:
                 self.missing_ts_counter.increment()
@@ -77,7 +77,7 @@ class MaskRegistry:
                 lost_since_tick_frame_ts=None,
                 **kwargs,
             )
-            added = self._add(mask)
+            added = self._add(mask, event_frame_id)
             bench.count("registry_create_total")
             return added
 
@@ -86,7 +86,7 @@ class MaskRegistry:
             return self._masks.pop(uid, None)
 
     # ── mise à jour post-match ────────────────────────────
-    def mark_matched(self,uid: int,ts: float,detected_frame_ts: float = None,source: str = "unknown") -> None:
+    def mark_matched(self,uid: int,ts: float,event_frame_id: int,detected_frame_ts: float = None,source: str = "unknown") -> None:
         with self._lock:
             mask = self._masks.get(uid)
             if mask is None:
@@ -96,12 +96,12 @@ class MaskRegistry:
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return
             _frame_ts = detected_frame_ts
-            mask.transition("matched", ts, detected_frame_ts=_frame_ts)
+            mask.transition("matched", ts, detected_frame_ts=_frame_ts, event_frame_id=event_frame_id)
             if source == "slow":
                 mask.last_slow_frame_ts = ts
 
     # ── expiration ────────────────────────────────────────
-    def tick_and_expire(self,ts: float,updated_uids: set = None,detected_frame_ts: float = None) -> List[Mask]:
+    def tick_and_expire(self,ts: float,event_frame_id: int,updated_uids: set = None,detected_frame_ts: float = None) -> List[Mask]:
         """
          Cycle de vie temporel (B-04) :
           - mask non-matché depuis > lost_after_s         → état LOST
@@ -132,7 +132,7 @@ class MaskRegistry:
                         if ts < mask.last_matched_tick_frame_ts:
                             self.negative_dt_counter.increment()
                         if is_elapsed(ts, mask.last_matched_tick_frame_ts, mask.lost_after_s):
-                            mask.transition("missing", ts, detected_frame_ts=detected_frame_ts)
+                            mask.transition("missing", ts, detected_frame_ts=detected_frame_ts, event_frame_id=event_frame_id)
                             bench.count("registry_lost_total")
 
                 # Purge des LOST trop vieux (qu'ils aient été ré-évalués ce tick ou non)
@@ -143,7 +143,7 @@ class MaskRegistry:
                         expired.append(mask)
                         del self._masks[mask.uid]
                         bench.count("registry_expire_total")
-                        bench.emit_lifecycle(LifecycleEvent.EXPIRED, mask, reason="ttl_expired")
+                        bench.emit_lifecycle(LifecycleEvent.EXPIRED, mask, event_frame_id=event_frame_id, reason="ttl_expired")
             # L3.2 — gauges états courants (fin de boucle, après toutes transitions)
             confirmed = sum(1 for m in self._masks.values() if m.state == MaskState.CONFIRMED)
             pending   = sum(1 for m in self._masks.values() if m.state == MaskState.PENDING)
@@ -153,7 +153,7 @@ class MaskRegistry:
             bench.gauge("registry_lost",      lost)
             return expired
 
-    def force_lost(self, uid, ts, reason="forced"):
+    def force_lost(self, uid, ts, event_frame_id: int, reason="forced"):
         """3-2c : transition LOST synchrone forcée (RC-bypass-immortel).
         Réutilise le chemin transition("missing", ...) — aucune sémantique d'état nouvelle."""
         with self._lock:
@@ -165,13 +165,13 @@ class MaskRegistry:
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return False
             if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
-                mask.transition("missing", ts, mask.last_seen_detect_frame_ts , reason=reason)
+                mask.transition("missing", ts, mask.last_seen_detect_frame_ts, event_frame_id=event_frame_id, reason=reason)
                 bench.count("registry_force_lost_total")
                 return True
             return False
 
     # ── interne ───────────────────────────────────────────
-    def _evict_one(self) -> None:
+    def _evict_one(self, event_frame_id: int) -> None:
         if not self._masks:
             return
         worst = min(
@@ -187,5 +187,5 @@ class MaskRegistry:
             f"(état={worst.state.name}, masks={len(self._masks)}/{self.cfg.max_masks})"
         )
         del self._masks[worst.uid]
-        bench.emit_lifecycle(LifecycleEvent.EVICTED, worst, reason="max_capacity")
+        bench.emit_lifecycle(LifecycleEvent.EVICTED, worst, event_frame_id=event_frame_id, reason="max_capacity")
         bench.count("registry_evict_total")

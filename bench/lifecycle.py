@@ -62,7 +62,7 @@ class LifecycleRecord(TypedDict, total=False):
 
     # ── Flag revive ────────────────────────────────────────────
     revived:            Optional[bool]  # True si LOST→CONFIRMED (re-détection), None sinon
-    frame_id:          int
+    event_frame_id:    int
 
     scores:       dict
     hash_history: list
