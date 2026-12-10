@@ -131,6 +131,7 @@ def main(hooks=None):
             last_detect_version   = 0
             last_fast_version     = 0
             last_frame_id         = 0
+            last_processed_ctx    = None
             fps_timer             = time.perf_counter()
             fps_frame_count       = 0
             loop_count            = 0
@@ -138,9 +139,9 @@ def main(hooks=None):
             last_detected_ts = 0.0
 
             while True:
-                # ── 1. Attente d'une nouvelle frame (triplet atomique) ──
+                # ── 1. Attente d'un nouveau contexte de frame ──
                 with bench.timer("main_capture_wait_ms"):
-                    wait_status, frame_id, frame_ts, frame = capturer.wait_for_frame(
+                    wait_status, ctx = capturer.wait_for_frame(
                         last_frame_id, capture_cfg.capture_gap_s
                     )
                 loop_count += 1
@@ -158,6 +159,12 @@ def main(hooks=None):
                         log.warning("[Capture] Gel de capture (timeouts=%d)", timeout_count)
                     continue
 
+                if ctx is None:
+                    continue
+                frame_id = ctx.frame_id
+                frame_ts = ctx.frame_ts
+                frame = ctx.frame
+                last_processed_ctx = ctx
                 fps_frame_count += 1
                 # Hot reload remains disabled until L8.2 (Global_Bug.md).
                 #tracker.maybe_reload()
@@ -169,12 +176,12 @@ def main(hooks=None):
                     with bench.timer("main_distribute_ms"):
                         bench.gauge("main_frame_id", frame_id)
                         last_frame_id = frame_id
-                        detector.give_frame(frame_id, frame_ts, frame)
+                        detector.give_frame(ctx)
                         if fast_enabled :
                             snapshot = [m for m in tracker.all_masks() if m.state == MaskState.CONFIRMED or m.state == MaskState.PENDING]
                             if snapshot:
                                 views = [m.to_fast_view() for m in snapshot]
-                                fast_tracker.give_frame_and_views(frame, views, frame_ts, frame_id)
+                                fast_tracker.give_frame_and_views(ctx, views)
                     updated_uids = set()
                     # ── 3. Slow detect ──
                     with bench.timer("main_slow_poll_ms"):
@@ -215,7 +222,7 @@ def main(hooks=None):
                                 updated_uids |= matched
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):
-                        confirmed_masks = tracker.tick(frame_ts, frame_id, updated_uids, frame_ts)
+                        confirmed_masks = tracker.tick(ctx.frame_ts, ctx.frame_id, updated_uids, ctx.frame_ts)
 
                     # ── 4bis. Bank (observation passive) ──
                     bank.add_observation(

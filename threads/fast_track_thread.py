@@ -10,6 +10,7 @@ from typing import List, Optional
 from dataclasses import dataclass, replace
 from config import cfg as _global_cfg
 from core.mask import FastMaskView
+from threads.capture_thread import FrameContext
 from detection.detect import ncc_match
 from core.optical_flow import of_track
 from threads.fast_track_config import FastTrackConfig
@@ -53,9 +54,7 @@ class FastTrackThread:
         self._cfg_lock = threading.Lock()
         self._cfg_version = _global_cfg.version
         # Frame courante (input)
-        self._latest_frame = None
-        self._latest_frame_id: int = -1
-        self._latest_frame_ts = 0.0
+        self._latest_ctx: Optional[FrameContext] = None
         self._latest_views: List[FastMaskView] = []
         self._frame_lock = threading.Lock()
 
@@ -108,13 +107,10 @@ class FastTrackThread:
 
     # ──────────── Interface ────────────
 
-    def give_frame_and_views(self, frame, views: List[FastMaskView], frame_ts: float, frame_id: int = -1):
+    def give_frame_and_views(self, ctx: FrameContext, views: List[FastMaskView]):
         with self._frame_lock:
-            self._latest_frame = frame
-            #self._latest_frame = frame.copy()
+            self._latest_ctx = ctx
             self._latest_views = list(views)
-            self._latest_frame_ts = frame_ts
-            self._latest_frame_id = frame_id
         bench.count("F_frame_deposited_total")
         # A5-1 + R2-B: reset_from_snapshot called BEFORE worker triggers
         self.reset_from_snapshot(views)
@@ -127,7 +123,7 @@ class FastTrackThread:
                 "stale": 0,
                 "of_fail_streak": 0,
                 "bypass_streak": 0,
-                "ts": self._latest_frame_ts if self._latest_frame_ts else time.perf_counter(),
+                "ts": self._latest_ctx.frame_ts if self._latest_ctx is not None else time.perf_counter(),
                 "vx_f": v.vx_f if v.fast_kin is not None else 0.0,
                 "vy_f": v.vy_f if v.fast_kin is not None else 0.0,
             }
@@ -191,13 +187,14 @@ class FastTrackThread:
                 bench.gauge("F_snap._ncc_refresh_gate", snap.ncc_refresh_gate)
                 # ── 1. Récupérer frame + views ──
                 with self._frame_lock:
-                    frame = self._latest_frame
-                    frame_ts = self._latest_frame_ts
-                    frame_id = self._latest_frame_id
+                    ctx = self._latest_ctx
                     views = self._latest_views
-                if frame is None or not views:
+                if ctx is None or not views:
                     self._prev_gray = None
                     continue
+                frame = ctx.frame
+                frame_ts = ctx.frame_ts
+                frame_id = ctx.frame_id
                 if frame_ts <= self._last_processed_ts:
                     bench.count("F_frame_dropped_dedup_total")
                     continue

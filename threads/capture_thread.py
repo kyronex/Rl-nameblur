@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Optional, Tuple
 
@@ -14,6 +15,22 @@ from bench import bench
 from config import cfg
 
 log = logging.getLogger("threads.capture_thread")
+
+
+@dataclass(frozen=True, slots=True)
+class FrameContext:
+    frame_id: int
+    frame_ts: float
+    frame: np.ndarray
+
+    def __post_init__(self) -> None:
+        if self.frame.flags.writeable:
+            raise ValueError("FrameContext.frame must be read-only")
+        if self.frame_id < 0:
+            raise ValueError("FrameContext.frame_id must be non-negative")
+        if self.frame_ts is None:
+            raise ValueError("FrameContext.frame_ts must not be None")
+
 
 class FrameWaitStatus(Enum):
     FRAME = auto()
@@ -33,8 +50,7 @@ class CaptureThread:
         self._expected_resolution = expected_resolution
         self._initial_result: Optional[GrabResult] = None
         self._target_fps: int = target_fps
-        self._latest_frame: Optional[np.ndarray] = None
-        self._latest_ts: float = 0.0
+        self._latest_ctx: Optional[FrameContext] = None
         self._frame_id: int = 0
         self._frame_lock = threading.Lock()
         self._frame_condition = threading.Condition(self._frame_lock)
@@ -90,18 +106,18 @@ class CaptureThread:
         self._source.stop()
         log.info("[CaptureThread] Arrêté")
 
-    def wait_for_frame(self, last_id: int, timeout: float) -> Tuple[FrameWaitStatus, int, float, Optional[np.ndarray]]:
+    def wait_for_frame(self, last_id: int, timeout: float) -> Tuple[FrameWaitStatus, Optional[FrameContext]]:
         """Attend une frame plus récente, un timeout ou l'arrêt du thread."""
         deadline = time.perf_counter() + max(0.0, timeout)
         with self._frame_condition:
             while True:
                 if not self._running:
-                    return FrameWaitStatus.STOPPED, self._frame_id, self._latest_ts, self._latest_frame
-                if self._latest_frame is not None and self._frame_id > last_id:
-                    return FrameWaitStatus.FRAME, self._frame_id, self._latest_ts, self._latest_frame
+                    return FrameWaitStatus.STOPPED, self._latest_ctx
+                if self._latest_ctx is not None and self._latest_ctx.frame_id > last_id:
+                    return FrameWaitStatus.FRAME, self._latest_ctx
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0.0:
-                    return FrameWaitStatus.TIMEOUT, self._frame_id, self._latest_ts, self._latest_frame
+                    return FrameWaitStatus.TIMEOUT, self._latest_ctx
                 self._frame_condition.wait(remaining)
 
     def _validate_frame(self, frame: Optional[np.ndarray]) -> Optional[str]:
@@ -121,20 +137,20 @@ class CaptureThread:
         frame.flags.writeable = False
         with self._frame_condition:
             self._frame_id += 1
-            self._latest_frame = frame
-            self._latest_ts = ts
+            ctx = FrameContext(self._frame_id, ts, frame)
+            self._latest_ctx = ctx
             if self._frame_ring is not None:
-                self._frame_ring.append((self._frame_id, frame.copy()))
+                self._frame_ring.append(ctx)
             self._frame_condition.notify_all()
 
-    def get_ring_frame(self, frame_id: int) -> Optional[np.ndarray]:
-        """Retourne la frame copiée pour frame_id, ou None si évincée/absente."""
+    def get_ring_context(self, frame_id: int) -> Optional[FrameContext]:
+        """Retourne le contexte pour frame_id, ou None si évincé/absent."""
         with self._frame_lock:
             if self._frame_ring is None:
                 return None
-            for fid, buf in reversed(self._frame_ring):
-                if fid == frame_id:
-                    return buf
+            for ctx in reversed(self._frame_ring):
+                if ctx.frame_id == frame_id:
+                    return ctx
         return None
 
     def _worker(self) -> None:

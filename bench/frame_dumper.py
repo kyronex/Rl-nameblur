@@ -95,15 +95,15 @@ class FrameDumperWriter:
             return
         self._seen.add(frame_id)
 
-        frame = self._capture.get_ring_frame(frame_id)
-        if frame is None:
+        ctx = self._capture.get_ring_context(frame_id)
+        if ctx is None:
             self._ring_miss_count += 1
             self.missing_frame_count += 1
             log.warning("event frame_id=%d is no longer available in capture ring", frame_id)
             return
 
         try:
-            self._q.put_nowait((frame_id, frame.copy()))
+            self._q.put_nowait((ctx.frame_id, ctx.frame.copy()))
         except queue.Full:
             self._queue_drop_count += 1
 

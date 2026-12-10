@@ -2,6 +2,8 @@
 import threading
 import time
 import logging
+
+from threads.capture_thread import FrameContext
 from detection.detect import detect_plates
 
 log = logging.getLogger("threads.detect_thread")
@@ -9,9 +11,7 @@ log = logging.getLogger("threads.detect_thread")
 class DetectThread:
     """Slow detect — full frame, scale lent."""
     def __init__(self):
-        self._latest_frame = None
-        self._latest_frame_id = 0
-        self._latest_frame_ts = 0.0
+        self._latest_ctx = None
         self._latest_zones = []
         self._latest_zones_ts = 0.0
         self._latest_frame_ts_detected = 0.0
@@ -33,12 +33,9 @@ class DetectThread:
             self._thread.join(timeout=1.0)
         log.info("[DetectThread/Slow] Arrêté")
 
-    def give_frame(self, frame_id, frame_ts, frame):
+    def give_frame(self, ctx: FrameContext):
         with self._frame_lock:
-            self._latest_frame_id = frame_id
-            self._latest_frame = frame
-            #self._latest_frame = frame.copy()
-            self._latest_frame_ts = frame_ts
+            self._latest_ctx = ctx
 
     def get_result(self):
         with self._zones_lock:
@@ -48,18 +45,17 @@ class DetectThread:
         last_processed_ts = None
         while self._running:
             with self._frame_lock:
-                frame = self._latest_frame
-                frame_ts = self._latest_frame_ts
-            if frame is None:
+                ctx = self._latest_ctx
+            if ctx is None:
                 time.sleep(0.001)
                 continue
-            if last_processed_ts == frame_ts:
+            if last_processed_ts == ctx.frame_ts:
                 time.sleep(0.001)
                 continue
-            last_processed_ts = frame_ts
-            zones = detect_plates(frame)
+            last_processed_ts = ctx.frame_ts
+            zones = detect_plates(ctx.frame)
             with self._zones_lock:
                 self._latest_zones = zones
                 self._latest_zones_ts = time.perf_counter()
-                self._latest_frame_ts_detected = frame_ts
+                self._latest_frame_ts_detected = ctx.frame_ts
                 self._detect_count += 1
