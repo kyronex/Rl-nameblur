@@ -5,10 +5,13 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Optional, List , Deque
 import numpy as np
+import logging
 from core.box import Box
 from bench.bench     import bench
 from bench.lifecycle import LifecycleEvent
 from core.signature import serialize_signature
+
+log = logging.getLogger("core.mask")
 
 
 class MaskState(Enum):
@@ -51,7 +54,7 @@ class FastMaskView:
     template_capture_frame_ts: float         = 0.0
     signature:          Optional[dict] = None
 
-    last_slow_frame_ts:        float          = 0.0
+    last_slow_frame_ts:        Optional[float] = None
     last_source:         str            = "unknown"
     total_matches_cumul: int            = 0
     frames_matched:      int            = 0
@@ -93,7 +96,7 @@ class Mask:
     last_detected_frame_ts:   float
     created_frame_id:           int            = -1
     last_detected_frame_id: int            = -1
-    last_slow_frame_ts:       float          = 0.0
+    last_slow_frame_ts:       Optional[float] = None
     last_source:        str            = "new"
     last_fast_rect:     Optional[tuple] = None
 
@@ -132,6 +135,12 @@ class Mask:
 
     hash_history:       Deque[int]     = field(init=False)
 
+    @property
+    def continuity_ref_frame_ts(self) -> float:
+        """Référence de continuité : dernière mise à jour Slow, sinon détection initiale."""
+        return (self.last_slow_frame_ts if self.last_slow_frame_ts is not None
+                else self.last_detected_frame_ts)
+
     def __post_init__(self):
         self.hash_history = deque(maxlen=self.hash_history_max)
 
@@ -150,6 +159,7 @@ class Mask:
             self.last_matched_tick_frame_ts = ts
             self.last_seen_detect_frame_ts = detected_frame_ts
             self.lost_since_tick_frame_ts = None
+            self.lost_since_detect_frame_ts = None
 
             if self.state == MaskState.PENDING and self.frames_matched >= self.confirm_after:
                 self.state = MaskState.CONFIRMED
@@ -174,6 +184,18 @@ class Mask:
                 bench.count("mask_to_lost_total")
                 bench.probe("mask_lost_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
                 bench.emit_lifecycle(LifecycleEvent.LOST, self, event_frame_id=event_frame_id, reason=None)
+        lost_tick_defined = self.lost_since_tick_frame_ts is not None
+        lost_detect_defined = self.lost_since_detect_frame_ts is not None
+        invariant_ok = ((self.state == MaskState.LOST) == lost_tick_defined
+                        and (self.state == MaskState.LOST) == lost_detect_defined)
+        if not invariant_ok:
+            bench.count("mask_transition_ct4_invariant_violation_total")
+            log.warning(
+                "[Mask.transition] invariant LOST violé uid=%s state=%s "
+                "lost_since_tick_frame_ts=%r lost_since_detect_frame_ts=%r",
+                self.uid, self.state.name, self.lost_since_tick_frame_ts,
+                self.lost_since_detect_frame_ts,
+            )
         return self.state
 
     def to_fast_view(self) -> FastMaskView:

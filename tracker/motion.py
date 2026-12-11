@@ -37,7 +37,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
     """
     with bench.timer("motion_apply_ms"):
         # ── Sonde motion_residual_px (avant toute mutation) ──
-        if source == "slow" and mask.last_slow_frame_ts > 0.0:
+        if source == "slow" and mask.last_slow_frame_ts is not None:
             px_rect = compute_predicted_rect(mask, detect_ts, config, negative_dt_counter)
             pcx = px_rect[0] + px_rect[2] / 2.0
             pcy = px_rect[1] + px_rect[3] / 2.0
@@ -68,14 +68,14 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
         # ── Vélocité : uniquement sur détections slow ──
         if source == "slow":
             lx, ly, lw, lh = mask.last_detected_rect
-            if mask.last_slow_frame_ts <= 0.0:
+            if mask.last_slow_frame_ts is None:
                 dt = 0.0
             else:
                 dt = detect_ts - mask.last_slow_frame_ts
                 if dt < 0.0 and negative_dt_counter is not None:
                     negative_dt_counter.increment()
             # Sonde motion_dt_slow_ms (émission inconditionnelle si ref slow antérieure)
-            if mask.last_slow_frame_ts > 0.0:
+            if mask.last_slow_frame_ts is not None:
                 bench.probe("motion_dt_slow_ms", dt * 1000.0)
             if dt > 0.001:
                 delta_x = nx - lx
@@ -150,7 +150,8 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
     # ── Bascule FAST : triplet 100% cohérent (rect+temps+vitesse tous fast) ──
     if (mask.fast_kin is not None
             and mask.fast_kin.last_fast_frame_ts is not None
-            and mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts
+            and (mask.last_slow_frame_ts is None
+                 or mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts)
             and mask.last_fast_rect is not None):
         dt = ts - mask.fast_kin.last_fast_frame_ts
         if dt < 0.0 and negative_dt_counter is not None:
@@ -163,7 +164,7 @@ def compute_predicted_rect(mask, ts, config, negative_dt_counter: NegativeDtCoun
                 lw,          # pas de vitesse taille en fast → dimensions figées à l'ancre
                 lh)
     # ── Triplet SLOW
-    if mask.last_slow_frame_ts <= 0.0:
+    if mask.last_slow_frame_ts is None:
         return mask.rect
     dt = ts - mask.last_slow_frame_ts
     if dt < 0.0 and negative_dt_counter is not None:
@@ -184,7 +185,7 @@ def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter:
     """
     with bench.timer("motion_predict_ms"):
         # ── Sonde staleness_slow (alimentée UNIQUEMENT ici) ──
-        if mask.last_slow_frame_ts > 0.0:
+        if mask.last_slow_frame_ts is not None:
             dt = now - mask.last_slow_frame_ts
             if dt < 0.0 and negative_dt_counter is not None:
                 negative_dt_counter.increment()
@@ -198,7 +199,8 @@ def predict_position(mask, now, screen_w, screen_h, config, negative_dt_counter:
         # Bascule source (même condition que compute_predicted_rect L148-150)
         if (mask.fast_kin is not None
                 and mask.fast_kin.last_fast_frame_ts is not None
-                and mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts
+                and (mask.last_slow_frame_ts is None
+                 or mask.fast_kin.last_fast_frame_ts > mask.last_slow_frame_ts)
                 and mask.last_fast_rect is not None):
             bench.count("motion_predict_source_fast")
         else:

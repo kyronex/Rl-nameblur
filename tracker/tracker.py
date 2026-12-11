@@ -100,7 +100,9 @@ class Tracker:
             created_uids = set()
             for det_idx in unmatched_dets:
                 det = det_objects[det_idx]
-                mask = self.registry.create(det.rect, ts, event_frame_id=det.frame_id, source=det.source,detected_frame_ts=detected_frame_ts,last_detected_frame_id=det.frame_id,created_frame_id=det.frame_id)
+                mask = self.registry.create(det.rect, event_frame_id=det.frame_id, source=det.source, detected_frame_ts=detected_frame_ts, last_detected_frame_id=det.frame_id, created_frame_id=det.frame_id)
+                if mask is None:
+                    continue
                 if det.phash is not None:
                     mask.hash_history.append(det.phash)
                 mask.confidence = det.confidence
@@ -133,9 +135,9 @@ class Tracker:
                 event_frame_id = uid_to_event_frame_id[uid]
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
-                drift = fast_ts - mask.last_slow_frame_ts if mask.last_slow_frame_ts > 0 else float('inf')
+                drift = fast_ts - mask.last_slow_frame_ts if mask.last_slow_frame_ts is not None else float('inf')
                 # Un résultat Fast antérieur à la dernière référence Slow est obsolète.
-                if mask.last_slow_frame_ts > 0 and not is_elapsed(fast_ts, mask.last_slow_frame_ts, 0.0):
+                if mask.last_slow_frame_ts is not None and not is_elapsed(fast_ts, mask.last_slow_frame_ts, 0.0):
                     self.negative_dt_counter.increment()
                     drift_skipped += 1
                     continue

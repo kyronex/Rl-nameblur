@@ -63,7 +63,7 @@ def _mask_to_entry(mask: Mask) -> dict:
         "lfr_w":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[2] if _get(mask, "last_fast_rect") is not None else None,
         "lfr_h":         _get(mask, "last_fast_rect", (0, 0, 0, 0))[3] if _get(mask, "last_fast_rect") is not None else None,
         # — last_slow_frame_ts —
-        "last_slow_frame_ts":  round(_get(mask, "last_slow_frame_ts", 0.0), 4),
+        "last_slow_frame_ts":  round(_get(mask, "last_slow_frame_ts"), 4) if _get(mask, "last_slow_frame_ts") is not None else None,
         # — Source —
         "last_source":   _get(mask, "last_source", "unknown"),
         # — Cinématique slow —
@@ -113,7 +113,7 @@ def _fast_view_to_entry(view: FastMaskView) -> dict:
         "lfr_w":         view.current_rect[2] if view.current_rect is not None else None,
         "lfr_h":         view.current_rect[3] if view.current_rect is not None else None,
         # — last_slow_frame_ts —
-        "last_slow_frame_ts":  round(_get(view, "last_slow_frame_ts", 0.0), 4),
+        "last_slow_frame_ts":  round(_get(view, "last_slow_frame_ts"), 4) if _get(view, "last_slow_frame_ts") is not None else None,
         # — Source —
         "last_source":   _get(view, "last_source", "unknown"),
         # — total_matches_cumul (fast a le champ, ligne 48) —

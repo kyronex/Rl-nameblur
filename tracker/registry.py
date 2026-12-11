@@ -46,11 +46,12 @@ class MaskRegistry:
         self._masks[mask.uid] = mask
         return mask
 
-    def create(self, rect: tuple, ts: float, event_frame_id: int, source: str = "slow",detected_frame_ts: float = None,**kwargs) -> Mask:
+    def create(self, rect: tuple, event_frame_id: int, detected_frame_ts: float, source: str = "slow", **kwargs) -> Mask:
         with self._lock:
-            if ts is None or detected_frame_ts is None:
+            if detected_frame_ts is None:
                 self.missing_ts_counter.increment()
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                bench.count("registry_create_missing_detected_frame_ts_total")
                 return None
             uid = self._next_uid
             self._next_uid += 1
@@ -63,7 +64,7 @@ class MaskRegistry:
                 uid=uid,
                 rect=rect,
                 last_detected_rect=rect,
-                last_detected_frame_ts=ts,
+                last_detected_frame_ts=detected_frame_ts,
                 last_source=source,
                 confidence=kwargs.pop("confidence", 1.0),
                 confirm_after=self.cfg.confirm_after,
