@@ -129,6 +129,11 @@ def main(hooks=None):
             confirmed_masks       = []
             fast_views            = []
             last_detect_seq       = 0
+            last_slow_frame_ts     = None
+            last_accepted_slow_frame_id = None
+            slow_generation        = 0
+            a1_frames_since_slow   = 0
+            a1_is_frozen           = False
             last_fast_version     = 0
             last_frame_id         = 0
             last_processed_ctx    = None
@@ -186,10 +191,34 @@ def main(hooks=None):
                     # ── 3. Slow detect ──
                     with bench.timer("main_slow_poll_ms"):
                         slow_result = detector.get_result()
-                    slow_updated = slow_result is not None and slow_result.seq > last_detect_seq
-                    if slow_updated:
+                    if (last_slow_frame_ts is not None and not a1_is_frozen
+                            and ctx.frame_ts - last_slow_frame_ts > runtime.tracker.max_slow_age_s):
+                        bench.count("a1_freeze_total")
+                        a1_is_frozen = True
+                    slow_updated = False
+                    if slow_result is not None and slow_result.seq > last_detect_seq:
+                        # Consommer le seq avant les gardes: un résultat rejeté ne sera pas retraité.
                         last_detect_seq = slow_result.seq
-                        last_detected_ts = slow_result.ctx.frame_ts
+                        result_frame_ts = slow_result.ctx.frame_ts
+                        if last_slow_frame_ts is not None and result_frame_ts <= last_slow_frame_ts:
+                            bench.count("slow_result_nonmonotonic_total")
+                        elif ctx.frame_ts - result_frame_ts > runtime.tracker.max_slow_age_s:
+                            bench.count("slow_result_stale_total")
+                        else:
+                            slow_updated = True
+                            last_slow_frame_ts = result_frame_ts
+                            last_accepted_slow_frame_id = slow_result.ctx.frame_id
+                            last_detected_ts = result_frame_ts
+                            slow_generation += 1
+                            bench.gauge("slow_generation", slow_generation)
+                            if a1_is_frozen:
+                                bench.count("a1_resume_total")
+                                a1_is_frozen = False
+                    if last_accepted_slow_frame_id is None:
+                        a1_frames_since_slow = frame_id
+                    else:
+                        a1_frames_since_slow = max(0, frame_id - last_accepted_slow_frame_id)
+                    bench.gauge("a1_frames_since_slow", a1_frames_since_slow)
                     if slow_updated and slow_result.boxes:
                         with bench.timer("main_match_ms"):
                             dets = [Detection(

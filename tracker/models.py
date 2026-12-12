@@ -42,6 +42,7 @@ class TrackerConfig:
     min_mask_size: float
     hash_history_max: int
     hash_top_k: int
+    a1_enforce: bool = False
 
     @classmethod
     def validate(cls, values: dict) -> list[str]:
