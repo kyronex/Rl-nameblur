@@ -128,7 +128,7 @@ def main(hooks=None):
         try:
             confirmed_masks       = []
             fast_views            = []
-            last_detect_version   = 0
+            last_detect_seq       = 0
             last_fast_version     = 0
             last_frame_id         = 0
             last_processed_ctx    = None
@@ -185,24 +185,25 @@ def main(hooks=None):
                     updated_uids = set()
                     # ── 3. Slow detect ──
                     with bench.timer("main_slow_poll_ms"):
-                        new_plates, detect_ts, current_version, detected_frame_ts = detector.get_result()
-                    slow_updated = current_version > last_detect_version
+                        slow_result = detector.get_result()
+                    slow_updated = slow_result is not None and slow_result.seq > last_detect_seq
                     if slow_updated:
-                        last_detect_version = current_version
-                        if detected_frame_ts is not None:
-                            last_detected_ts = detected_frame_ts
-                    if slow_updated and new_plates:
+                        last_detect_seq = slow_result.seq
+                        last_detected_ts = slow_result.ctx.frame_ts
+                    if slow_updated and slow_result.boxes:
                         with bench.timer("main_match_ms"):
                             dets = [Detection(
                                 rect=pad_rect(*box.rect, SCREEN_WIDTH, SCREEN_HEIGHT),
+                                source_frame_id=slow_result.source_frame_id,
                                 source="slow",
                                 confidence=box.confidence,
                                 template=box.template,
                                 scores=box.scores,
                                 signature=box.signature,
-                                frame_id=frame_id,
-                            ) for box in new_plates]
-                            matched, created = tracker.apply_slow_detections(frame, dets, detected_frame_ts)
+                            ) for box in slow_result.boxes]
+                            matched, created = tracker.apply_slow_detections(
+                                slow_result.ctx.frame, dets, slow_result.ctx.frame_ts
+                            )
                             updated_uids |= matched | created
                     # ── 3b. Fast track ──
                     if fast_enabled and not slow_updated:

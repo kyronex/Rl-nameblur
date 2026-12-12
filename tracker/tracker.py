@@ -69,7 +69,7 @@ class Tracker:
                     template=d.template,
                     scores=d.scores,
                     signature=d.signature,
-                    frame_id=d.frame_id
+                    source_frame_id=d.source_frame_id
                 ))
             for det in det_objects:
                 bench.emit_detection(det)
@@ -92,15 +92,15 @@ class Tracker:
                     mask.scores = det.scores
                 if det.signature is not None:
                     mask.signature = det.signature
-                mask.last_detected_frame_id = det.frame_id
-                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, event_frame_id=det.frame_id, reason="slow_detections")
-                self.registry.mark_matched(mask.uid, ts=ts, event_frame_id=det.frame_id, detected_frame_ts=detected_frame_ts, source="slow")
+                mask.last_detected_frame_id = det.source_frame_id
+                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, event_frame_id=det.source_frame_id, reason="slow_detections")
+                self.registry.mark_matched(mask.uid, ts=ts, event_frame_id=det.source_frame_id, detected_frame_ts=detected_frame_ts, source="slow")
                 matched_uids.add(mask.uid)
             # ── 4. Nouveaux masks ──
             created_uids = set()
             for det_idx in unmatched_dets:
                 det = det_objects[det_idx]
-                mask = self.registry.create(det.rect, event_frame_id=det.frame_id, source=det.source, detected_frame_ts=detected_frame_ts, last_detected_frame_id=det.frame_id, created_frame_id=det.frame_id)
+                mask = self.registry.create(det.rect, event_frame_id=det.source_frame_id, source=det.source, detected_frame_ts=detected_frame_ts, last_detected_frame_id=det.source_frame_id, created_frame_id=det.source_frame_id)
                 if mask is None:
                     continue
                 if det.phash is not None:
@@ -110,9 +110,9 @@ class Tracker:
                 mask.template_capture_frame_ts = detected_frame_ts
                 mask.scores = det.scores
                 mask.signature = det.signature
-                bench.emit_lifecycle(LifecycleEvent.CREATED, mask, event_frame_id=det.frame_id, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.CREATED, mask, event_frame_id=det.source_frame_id, reason=None)
                 if mask.state == MaskState.CONFIRMED:
-                    bench.emit_lifecycle(LifecycleEvent.CONFIRMED, mask, event_frame_id=det.frame_id, reason=None)
+                    bench.emit_lifecycle(LifecycleEvent.CONFIRMED, mask, event_frame_id=det.source_frame_id, reason=None)
                 created_uids.add(mask.uid)
             return matched_uids, created_uids
 

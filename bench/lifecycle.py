@@ -73,7 +73,7 @@ if __name__ == "__main__":
     assert len(members) == 6, f"attendu 6, obtenu {len(members)}"
 
 class DetectionRecord(TypedDict, total=False):
-    frame_id:   int
+    source_frame_id:   int
     rx: float
     ry: float
     rw: float

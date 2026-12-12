@@ -147,10 +147,10 @@ _GATED_SCORE = MatchScore(iou=0.0, hash=0.0, total=0.0, gated=True,reason="geo_g
 @dataclass
 class Detection:
     rect: tuple
+    source_frame_id: int
     phash: Optional[int] = None
     source: str = "slow"
     confidence: float = 1.0
     template: Optional[np.ndarray] = None
     scores: dict = field(default_factory=dict)
     signature: Optional[dict] = None
-    frame_id: int = -1

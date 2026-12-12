@@ -2,21 +2,32 @@
 import threading
 import time
 import logging
+from dataclasses import dataclass
 
+from core.box import Box
 from threads.capture_thread import FrameContext
 from detection.detect import detect_plates
 
 log = logging.getLogger("threads.detect_thread")
 
+@dataclass(frozen=True, slots=True)
+class SlowResult:
+    ctx: FrameContext
+    boxes: tuple[Box, ...]
+    done_ts: float
+    seq: int
+
+    @property
+    def source_frame_id(self) -> int:
+        return self.ctx.frame_id
+
 class DetectThread:
     """Slow detect — full frame, scale lent."""
     def __init__(self):
         self._latest_ctx = None
-        self._latest_zones = []
-        self._latest_zones_ts = 0.0
-        self._latest_frame_ts_detected = 0.0
+        self._latest_result = None
         self._frame_lock = threading.Lock()
-        self._zones_lock = threading.Lock()
+        self._result_lock = threading.Lock()
         self._running = False
         self._thread = None
         self._detect_count = 0
@@ -37,9 +48,9 @@ class DetectThread:
         with self._frame_lock:
             self._latest_ctx = ctx
 
-    def get_result(self):
-        with self._zones_lock:
-            return self._latest_zones.copy(), self._latest_zones_ts, self._detect_count, self._latest_frame_ts_detected
+    def get_result(self) -> SlowResult | None:
+        with self._result_lock:
+            return self._latest_result
 
     def _worker(self):
         last_processed_ts = None
@@ -54,8 +65,9 @@ class DetectThread:
                 continue
             last_processed_ts = ctx.frame_ts
             zones = detect_plates(ctx.frame)
-            with self._zones_lock:
-                self._latest_zones = zones
-                self._latest_zones_ts = time.perf_counter()
-                self._latest_frame_ts_detected = ctx.frame_ts
+            done_ts = time.perf_counter()
+            with self._result_lock:
                 self._detect_count += 1
+                self._latest_result = SlowResult(
+                    ctx=ctx, boxes=tuple(zones), done_ts=done_ts, seq=self._detect_count
+                )

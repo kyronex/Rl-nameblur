@@ -273,9 +273,9 @@ class BenchRegistry:
     def emit_detection(self, det):
         if not self._enabled:
             return
-        frame_id = int(getattr(det, "frame_id", -1))
+        source_frame_id = int(getattr(det, "source_frame_id", -1))
         record = {
-            "frame_id":   frame_id,
+            "source_frame_id": source_frame_id,
             "rx": float(det.rect[0]), "ry": float(det.rect[1]),
             "rw": float(det.rect[2]), "rh": float(det.rect[3]),
             "phash":      det.phash,
@@ -284,7 +284,7 @@ class BenchRegistry:
             "scores":     self._jsonable_scores(det.scores),
         }
         with self._probe_lock:
-            self._detections[frame_id].append(record)
+            self._detections[source_frame_id].append(record)
 
     def snapshot_all(self, window_s: float) -> dict:
         """Snapshot agrégé canal 'agg' — exclut les sondes fast et writer."""
@@ -474,7 +474,8 @@ class BenchRegistry:
         writer = self._writers.get("events")
         if writer is None:
             return []
-        return list(self._events.values())
+        with self._probe_lock:
+            return list(self._events.values())
 
 
     # ─────────────────────────────────────────────────────────────
