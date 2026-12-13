@@ -206,6 +206,7 @@ def main(hooks=None):
                             bench.count("slow_result_stale_total")
                         else:
                             slow_updated = True
+                            bench.gauge("slow_result_lag_frames", frame_id - slow_result.source_frame_id)
                             last_slow_frame_ts = result_frame_ts
                             last_accepted_slow_frame_id = slow_result.ctx.frame_id
                             last_detected_ts = result_frame_ts

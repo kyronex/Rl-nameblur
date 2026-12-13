@@ -274,7 +274,7 @@ Inventaire vérifié sur les sources réelles (lignes 1-indexées), pour prépar
 #### Spécifications bas niveau & invariants (référence d’implémentation) — L7 ring et Dumper
 
 - `FrameDumperConfig` : `ring_duration_s = 3.0`, `ring_max_frames` (taille à arbitrer au lot L7.2), `queue_maxsize = 256`, `tail_frames >= 0`, `shutdown_drain_timeout_s = 2.0` (valeurs par défaut à calibrer (RuntimeConfig/configuration dumper)); valider les seuls champs propres au dumper ici. La contrainte croisée `queue_maxsize >= ring_max_frames` est validée après agrégation par le validateur de configuration dumper à définir dans son lot; elle ne relève pas du `RuntimeConfig` L1.2, limité aux configurations capture et tracker. Le ring évince selon timestamps de capture et `is_elapsed(cur_frame_ts, frame_ts, ring_duration_s)`, avec plafond mémoire dur. La politique de copies de frames est différée au lot L7.2.
-- L’événement demande la frame exactement `event_frame_id`; si déjà évincée, émettre warning et incrémenter `ring_miss_total`, jamais substituer la dernière frame. Pre-roll/post-roll sélectionnent les frames dans leur fenêtre et une requête future reste en attente jusqu’à l’arrivée de sa frame cible; elle expire après `ring_duration_s` si la cible n’arrive pas. Dédupliquer les tails chevauchants via `_seen`; purger les ID strictement inférieurs au plus ancien `frame_id` encore présent dans le ring.
+- L’événement demande la frame exactement `event_frame_id`; si déjà évincée, émettre warning et incrémenter `dump_ring_miss_total`, jamais substituer la dernière frame. Pre-roll/post-roll sélectionnent les frames dans leur fenêtre et une requête future reste en attente jusqu’à l’arrivée de sa frame cible; elle expire après `ring_duration_s` si la cible n’arrive pas. Dédupliquer les tails chevauchants via `_seen`; purger les ID strictement inférieurs au plus ancien `frame_id` encore présent dans le ring.
 - Arrêt : drain borné à `shutdown_drain_timeout_s`; traiter explicitement l’échec du `queue.put` de sentinelle quand la file est pleine (signaler, vider/fermer ou chemin de substitution implicite et libérer le worker) sans blocage ni deadlock; jamais supposer la place disponible.
 
 ### L7 — Géométrie P3/P4 et dumper temporel
@@ -286,7 +286,7 @@ Inventaire vérifié sur les sources réelles (lignes 1-indexées), pour prépar
 - **L7.1** — Géométrie/ancres P3/P4 et recalibrage dépendant.
 - **L7.2 — lot dumper (CT-5)** : `frame_ts`, format des records, ordre d’émission, ring temporel, association/tail, saturation et arrêt borné.
 
-**Périmètre / résultat :** Construire ancres Slow/Fast et display_rect selon les décisions géométriques définies ci-dessous; recalibrer fast_tentative_min_matches après géométrie. **CT-5 / lot dumper L7.2 :** écrire `frame_ts` à partir du `FrameContext` et formaliser un record contenant l’état post-transition et, lorsque nécessaire, les valeurs antérieures sous des champs explicites (par exemple `revived_from_lost_since_tick_frame_ts` et `revived_from_lost_since_detect_frame_ts`). Auditer l’ordre d’émission établi en L2.2 : `DETECTED` d’une reprise précède `mark_matched` (`tracker.py:96–97`), il ne faut donc pas présenter ce record comme un snapshot post-transition déjà émis. Conserver en outre le partage de référence immuable, FrameDumperConfig/ring temporel, sélection `event_frame_id`, tail futur/dédoublonnage borné, `ring_miss_total`, arrêt borné `shutdown_drain_timeout_s` et drops writer comptés. Confirmer LOST/REMOVED dans le dumper uniquement par `event_frame_id`.
+**Périmètre / résultat :** Construire ancres Slow/Fast et display_rect selon les décisions géométriques définies ci-dessous; recalibrer fast_tentative_min_matches après géométrie. **CT-5 / lot dumper L7.2 :** écrire `frame_ts` à partir du `FrameContext` et formaliser un record contenant l’état post-transition et, lorsque nécessaire, les valeurs antérieures sous des champs explicites (par exemple `revived_from_lost_since_tick_frame_ts` et `revived_from_lost_since_detect_frame_ts`). Auditer l’ordre d’émission établi en L2.2 : `DETECTED` d’une reprise précède `mark_matched` (`tracker.py:96–97`), il ne faut donc pas présenter ce record comme un snapshot post-transition déjà émis. Conserver en outre le partage de référence immuable, FrameDumperConfig/ring temporel, sélection `event_frame_id`, tail futur/dédoublonnage borné, `dump_ring_miss_total`, arrêt borné `shutdown_drain_timeout_s` et drops writer comptés. Confirmer LOST/REMOVED dans le dumper uniquement par `event_frame_id`.
 **Fichiers touchés (références du document source) :** `core/mask.py`, `tracker/motion.py`, `tracker/associator.py`, `config/config.yaml`, `capture/selector.py`, `threads/capture_thread.py`, `bench/frame_dumper.py`, `bench/jsonl*writer.py`.
 **Dépendances :** L1 timebase; L2 event_frame_id; L4 tampon lifecycle/REMOVED; L5 Fast snapshot; L3 signatures/frames.
 **Checklist visuelle (écran / sortie observable) :** Overlay suit une géométrie d’affichage contenue et stable sans réduire l’ancre Slow; événement LOST/REMOVED sauvegarde la frame exacte, miss signalé plutôt que substitué par dernière image; tail futurs se résolvent à l’arrivée sans doublon; arrêt dumper se termine dans délai configuré.
@@ -476,8 +476,37 @@ Dans `bench/lifecycle.py`, `DetectionRecord.frame_id` devient `source_frame_id`;
 
 ### L5.1
 
+#### Mesure préalable (REVIVE event_frame_id, ring miss)
+
+Mesure diagnostique uniquement; aucun changement de comportement métier. Compteurs et gauge
+utilisent l’API existante `bench.count` / `bench.gauge`; ils sont exposés par `summary()`
+et `print_summary()`.
+
+| Nom                               | Type     | Définition                                                                  |
+| --------------------------------- | -------- | --------------------------------------------------------------------------- |
+| `dump_ring_miss_total`            | compteur | Échec de sélection faute de frame dans le ring.                             |
+| `dump_ring_miss_slow_total`       | compteur | Ring miss causé par un événement Slow selon la règle ci-dessous.            |
+| `dump_ring_miss_other_total`      | compteur | Ring miss ne satisfaisant pas la règle Slow.                                |
+| `revive_slow_total`               | compteur | Événement `REVIVE` dont la source est `slow`.                               |
+| `revive_fast_total`               | compteur | Événement `REVIVE` dont la source est `fast`.                               |
+| `revive_slow_lag_zero_total`      | compteur | `REVIVE` Slow avec `event_frame_id` égal à la frame courante du cycle.      |
+| `revive_slow_lag_unchecked_total` | compteur | `REVIVE` Slow lorsque `main_frame_id` vaut `None`.                          |
+| `slow_result_lag_frames`          | gauge    | Pour tout résultat Slow accepté : `frame_id - slow_result.source_frame_id`. |
+
+Règle de causalité Slow : type d’événement dans `{DETECTED, CREATED, CONFIRMED, REVIVE}`
+et `source == "slow"`; tout autre cas est classé `other` pour les ring miss. Pour REVIVE,
+la source repose sur l’ordre d’appel existant dans `tracker.py` : `mark_matched(source=...)`
+ne met pas lui-même à jour `last_source`; il s’appuie sur l’appel préalable à `apply_detection`. Si
+`read_gauge("main_frame_id")` retourne `None`, `revive_slow_lag_unchecked_total` est compté; en run réel,
+il doit valoir 0, sinon l’alerte `revive_slow_lag_zero_total` n’est pas valide. Sinon, ce compteur compare
+`event_frame_id` au `main_frame_id` courant.
+
+Seuil d’exploitabilité : au moins 5 `revive_slow_total`; en dessous, la mesure n’est pas
+concluante. Un candidat dont `seq` n’est pas supérieur à `last_detect_seq` n’est pas compté :
+ce n’est pas un rejet nonmonotonic/stale L4.1, seulement un résultat ignoré.
+
 **Points :** A10, A7 (Fast proposeur et application par l’écrivain unique), P07, P05.3.3–3.4; levée de la dérogation ARB-16 à l’expiration en `LOST`.
-**Fichiers :** threads/fast_track_thread.py, tracker/registry.py, tracker/tracker.py, core/mask.py, main.py, tracker/models.py.
+**Fichiers :** threads/fast_track_thread.py, tracker/registry.py, tracker/tracker.py, core/mask.py, main.py, tracker/models.py, bench/frame_dumper.py.
 **Dépendances :** L4.1 et L3.1; un seul écrivain registry.
 **Checklist visuelle :** Fast propose, main applique; rapport effet au plus une frame plus tard; résultats stale rejetés et visibles en compteurs. Lever la dérogation temporaire à ARB-16 : vérifier qu’un masque passe en `LOST` à la première frame où `frame_ts >= expire_at`, sans horloge murale. La purge `LOST` conserve `is_elapsed` et `lost_since_tick_frame_ts + expire_after_lost_s`.
 **Risques / effets :** Course de snapshot/double application; FAST_LOST_REPORT préserve priorité.
@@ -628,7 +657,7 @@ Statut L1.1 : vérifié sans réserve; le contrat de base de temps est indiqué 
     supprime; cohérence de paramètres, pas une sécurité du flou. - **Activation** : **L4.2** (reportée avec ARB-14) - **Emplacement** : `TrackerConfig.__post_init__` - **C6** - **Formule normative** : `lost_after_s <= fast_max_drift_s + fast_lost_after_s` - **Garantie** : Borne la durée de vie maximale sans Slow, conformément à l’échéance combinée ARB-16. Valeurs actuelles : `1.2 <=
 1.7`, donc cohérentes. - **Activation** : **L1.2** - **Emplacement** : `TrackerConfig.__post_init__`
 
-                                C4 et C5 sont reportées car elles ne doivent pas changer le comportement en L1.2 : chacune entre avec le code qu’elle protège (recalage en L7.1; garde-fou lifecycle des non-confirmés en L4.2). En L1.2, conserver provisoirement dans `build_runtime_config` la règle `dt_cap >= capture_gap_s`; retirer cette règle en L7.1 lorsque C4 est activée. C2+C4 impliquent `dt_cap > capture_gap_s`. Les validations locales de `TrackerConfig` restent exécutables lorsque ce seul objet est construit, notamment en tests et bench.
+                                        C4 et C5 sont reportées car elles ne doivent pas changer le comportement en L1.2 : chacune entre avec le code qu’elle protège (recalage en L7.1; garde-fou lifecycle des non-confirmés en L4.2). En L1.2, conserver provisoirement dans `build_runtime_config` la règle `dt_cap >= capture_gap_s`; retirer cette règle en L7.1 lorsque C4 est activée. C2+C4 impliquent `dt_cap > capture_gap_s`. Les validations locales de `TrackerConfig` restent exécutables lorsque ce seul objet est construit, notamment en tests et bench.
 
   - **Validation source / action de vérification :** En L1.2, vérifier chaque formule, opérateur strict/non strict, lot et emplacement avec tests positifs/négatifs incluant les frontières; C1 doit vérifier strictement `1.2 > 0.5` pour les valeurs du YAML actuel, distinguer C2 croisée des contrôles propres à `TrackerConfig`, et couvrir les valeurs/defaults de la table de mapping. Aucune exécution de ces tests n’est attestée par l’audit.
 

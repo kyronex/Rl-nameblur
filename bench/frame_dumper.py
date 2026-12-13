@@ -10,7 +10,8 @@ import cv2
 
 from config import cfg
 
-from bench.lifecycle import LifecycleRecord   # dataclass, pas dict
+from bench.lifecycle import LifecycleRecord
+from bench.bench import bench
 
 log = logging.getLogger(__name__)
 
@@ -87,9 +88,9 @@ class FrameDumperWriter:
                 frame_id + k for k in range(1, self._tail + 1)
             )
             for fid in ids_to_dump:
-                self._select(fid)
+                self._select(fid, event)
 
-    def _select(self, frame_id: int):
+    def _select(self, frame_id: int, event: LifecycleRecord):
         """Tentative unique ddump pour un frame_id donné."""
         if frame_id in self._seen:             # déduplication
             return
@@ -99,6 +100,12 @@ class FrameDumperWriter:
         if ctx is None:
             self._ring_miss_count += 1
             self.missing_frame_count += 1
+            bench.count("dump_ring_miss_total")
+            if (event["event"] in {"DETECTED", "CREATED", "CONFIRMED", "REVIVE"}
+                    and event["source"] == "slow"):
+                bench.count("dump_ring_miss_slow_total")
+            else:
+                bench.count("dump_ring_miss_other_total")
             log.warning("event frame_id=%d is no longer available in capture ring", frame_id)
             return
 

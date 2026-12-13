@@ -173,6 +173,15 @@ class Mask:
                 self.last_seen_detect_frame_ts = detected_frame_ts
                 self.frames_matched = 1
                 bench.count("mask_revive_total")
+                if self.last_source == "slow":
+                    bench.count("revive_slow_total")
+                    main_frame_id = bench.read_gauge("main_frame_id")
+                    if main_frame_id is None:
+                        bench.count("revive_slow_lag_unchecked_total")
+                    elif event_frame_id == main_frame_id:
+                        bench.count("revive_slow_lag_zero_total")
+                elif self.last_source == "fast":
+                    bench.count("revive_fast_total")
                 bench.emit_lifecycle(LifecycleEvent.REVIVE, self, event_frame_id=event_frame_id, reason=None)
         elif event == "missing":
             bench.count("mask_transition_missing_total")
