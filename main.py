@@ -183,7 +183,7 @@ def main(hooks=None):
                         last_frame_id = frame_id
                         detector.give_frame(ctx)
                         if fast_enabled :
-                            snapshot = [m for m in tracker.all_masks() if m.state == MaskState.CONFIRMED or m.state == MaskState.PENDING]
+                            snapshot = [m for m in tracker.all_masks() if m.state in (MaskState.CONFIRMED, MaskState.PENDING, MaskState.TENTATIVE)]
                             if snapshot:
                                 views = [m.to_fast_view() for m in snapshot]
                                 fast_tracker.give_frame_and_views(ctx, views, slow_generation)
@@ -235,6 +235,10 @@ def main(hooks=None):
                                 slow_result.ctx.frame, dets, slow_result.ctx.frame_ts
                             )
                             updated_uids |= matched | created
+                    if slow_updated:
+                        for mask in tracker.all_masks():
+                            if mask.uid not in updated_uids:
+                                mask.fast_match_streak = 0
                     # ── 3b. Fast track ──
                     if fast_enabled and not slow_updated:
                         with bench.timer("main_fast_poll_ms"):
@@ -260,13 +264,20 @@ def main(hooks=None):
                                     for uid, new_rect, _score, vx_f, vy_f, _view in fast_result.updates
                                     if new_rect is not None and uid not in lost_uids
                                 }
+                                uid_to_kind = {uid: view.fast_update_kind for uid, _rect, _score, _vx, _vy, view in fast_result.updates}
+                                accepted_fast_uids = {view.uid for view in fast_result.view if view.uid not in lost_uids}
                                 overridden = sum(1 for uid, *_ in fast_result.updates if uid in lost_uids)
                                 if overridden:
                                     bench.count("fast_lost_report_override_total", overridden)
                                 if current_reports:
                                     for uid, reason, report_ts, report_frame_id, _generation in current_reports:
                                         mask = tracker.registry.get(uid)
-                                        if mask is not None and mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
+                                        if mask is not None and mask.state == MaskState.TENTATIVE:
+                                            if not mask.fast_suspect:
+                                                mask.fast_suspect = True
+                                                mask.fast_suspect_since_frame_ts = report_ts
+                                                bench.count("fast_suspect_set_total")
+                                        elif mask is not None and mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
                                             tracker.registry.force_lost(
                                                 uid, report_ts, event_frame_id=report_frame_id, reason=reason
                                             )
@@ -275,14 +286,20 @@ def main(hooks=None):
                                 fast_views = [t[5] for t in fast_result.updates]
                                 if last_accepted_slow_frame_id is None:
                                     bench.count("fast_apply_no_slow_total")
-                                elif uid_to_rect:
+                                else:
                                     uid_to_event_frame_id = {view.uid: view.last_detected_frame_id for view in fast_views}
                                     matched = tracker.apply_fast_detections(
                                         fast_result.ctx.frame, uid_to_rect,
                                         fast_result.ctx.frame_ts, last_detected_ts,
-                                        uid_to_event_frame_id,
+                                        uid_to_event_frame_id, uid_to_kind, accepted_fast_uids,
                                     )
                                     updated_uids |= matched
+                    for mask in tracker.all_masks():
+                        if (mask.state == MaskState.TENTATIVE and mask.fast_suspect
+                                and mask.fast_suspect_since_frame_ts is not None
+                                and ctx.frame_ts - mask.fast_suspect_since_frame_ts > runtime.tracker.fast_suspect_timeout_s):
+                            mask.transition("suspect_timeout", ctx.frame_ts, ctx.frame_ts, ctx.frame_id, reason="suspect_timeout")
+                            bench.count("fast_suspect_cleared_total")
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):
                         confirmed_masks = tracker.tick(ctx.frame_ts, ctx.frame_id, updated_uids, ctx.frame_ts)
@@ -300,7 +317,8 @@ def main(hooks=None):
 
                     # ── 5. Blur / debug draw ──
                     with bench.timer("main_prepare_ms"):
-                        blur_zones = [(m.rect[0], m.rect[1], m.rect[2], m.rect[3]) for m in confirmed_masks]
+                        blurred_masks = [m for m in tracker.all_masks() if m.state in (MaskState.TENTATIVE, MaskState.CONFIRMED)]
+                        blur_zones = [(m.rect[0], m.rect[1], m.rect[2], m.rect[3]) for m in blurred_masks]
                         buf = sender.borrow()
 
                     with bench.timer("main_copy_ms"):
@@ -309,7 +327,7 @@ def main(hooks=None):
                     with bench.timer("main_blur_ms"):
                         apply_blur(frame, buf, blur_zones)
                         if debug_draw:
-                            draw_debug(buf, confirmed_masks)
+                            draw_debug(buf, blurred_masks)
 
                     # ── 6. Envoi ──
                     with bench.timer("main_send_ms"):
@@ -336,6 +354,7 @@ def main(hooks=None):
                         # Stats tracker — lues depuis bench (gauges posées dans tracker.tick)
                         n_confirmed = bench.read_gauge("tracker_confirmed") or 0
                         n_pending   = bench.read_gauge("tracker_pending")   or 0
+                        n_tentative = bench.read_gauge("tracker_tentative") or 0
                         n_lost      = bench.read_gauge("tracker_lost")      or 0
 
                         # Stats motion — bench.last = valeur instantanée la plus récente
@@ -349,7 +368,7 @@ def main(hooks=None):
 
                         log.info(
                             f"[{ts_str}] ⚡ {fps:.1f} FPS | loop_hz={loop_hz:.1f} | fid={frame_id} |"
-                            f"masks C={n_confirmed} P={n_pending} L={n_lost} | "
+                            f"masks C={n_confirmed} P={n_pending} T={n_tentative} L={n_lost} | "
                             f"{motion_tag} | "
                             f"{mode} {fast_tag}"
                         )

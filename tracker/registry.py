@@ -101,7 +101,6 @@ class MaskRegistry:
                 # Fast updates geometry/recency only: lifecycle and confirmation
                 # remain Slow-only (A7/A10).
                 bench.count("mask_transition_matched_total")
-                mask.frames_matched += 1
                 mask.total_matches_cumul += 1
                 mask.last_matched_tick_frame_ts = ts
                 mask.last_seen_detect_frame_ts = _frame_ts
@@ -140,7 +139,7 @@ class MaskRegistry:
 
                 if not is_matched_this_tick:
                     # Transition vers LOST si hors-vue depuis trop longtemps
-                    if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
+                    if mask.state in (MaskState.PENDING, MaskState.TENTATIVE, MaskState.CONFIRMED):
                         if ts < mask.last_matched_tick_frame_ts:
                             self.negative_dt_counter.increment()
                         if is_elapsed(ts, mask.last_matched_tick_frame_ts, mask.lost_after_s):
@@ -159,9 +158,11 @@ class MaskRegistry:
             # L3.2 — gauges états courants (fin de boucle, après toutes transitions)
             confirmed = sum(1 for m in self._masks.values() if m.state == MaskState.CONFIRMED)
             pending   = sum(1 for m in self._masks.values() if m.state == MaskState.PENDING)
+            tentative = sum(1 for m in self._masks.values() if m.state == MaskState.TENTATIVE)
             lost      = sum(1 for m in self._masks.values() if m.state == MaskState.LOST)
             bench.gauge("registry_confirmed", confirmed)
             bench.gauge("registry_pending",   pending)
+            bench.gauge("registry_tentative", tentative)
             bench.gauge("registry_lost",      lost)
             return expired
 
@@ -176,7 +177,7 @@ class MaskRegistry:
                 self.missing_ts_counter.increment()
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return False
-            if mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
+            if mask.state in (MaskState.PENDING, MaskState.TENTATIVE, MaskState.CONFIRMED):
                 mask.transition("missing", ts, mask.last_seen_detect_frame_ts, event_frame_id=event_frame_id, reason=reason)
                 bench.count("registry_force_lost_total")
                 return True

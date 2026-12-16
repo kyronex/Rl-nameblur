@@ -116,7 +116,7 @@ class Tracker:
                 created_uids.add(mask.uid)
             return matched_uids, created_uids
 
-    def apply_fast_detections(self,frame: np.ndarray,uid_to_rect: dict,fast_ts: float,detected_frame_ts: float,uid_to_event_frame_id: dict[int, int]) -> set:
+    def apply_fast_detections(self,frame: np.ndarray,uid_to_rect: dict,fast_ts: float,detected_frame_ts: float,uid_to_event_frame_id: dict[int, int], uid_to_kind: dict = None, accepted_fast_uids: set = None) -> set:
         """
         Commit direct des résultats du fast tracker
         """
@@ -126,6 +126,8 @@ class Tracker:
                 return set()
             H, W = frame.shape[:2]
             matched_uids = set()
+            uid_to_kind = uid_to_kind or {}
+            accepted_fast_uids = accepted_fast_uids if accepted_fast_uids is not None else set(uid_to_rect)
             drift_skipped = 0
             drift_max_seen = 0.0
             for uid, (rect, vx_f, vy_f) in uid_to_rect.items():
@@ -160,6 +162,24 @@ class Tracker:
                 apply_detection(mask, clamped_rect, fast_ts, "fast", self.cfg, vx_f=vx_f, vy_f=vy_f, negative_dt_counter=self.negative_dt_counter)
                 self.registry.mark_matched(mask.uid, ts=fast_ts, event_frame_id=event_frame_id, detected_frame_ts=detected_frame_ts, source="fast")
                 matched_uids.add(mask.uid)
+            for uid in accepted_fast_uids:
+                mask = self.registry.get(uid)
+                if mask is None or mask.state == MaskState.LOST:
+                    continue
+                if uid in matched_uids:
+                    mask.fast_miss_streak = 0
+                    if uid_to_kind.get(uid) == "ncc":
+                        mask.fast_match_streak += 1
+                        if mask.state == MaskState.PENDING and not mask.fast_suspect and mask.fast_match_streak >= self.cfg.fast_tentative_min_matches:
+                            mask.transition("tentative", fast_ts, detected_frame_ts, uid_to_event_frame_id.get(uid, 0))
+                    else:
+                        mask.fast_match_streak = 0
+                    continue
+                # Only a result for this mask with no update advances the fast miss counter.
+                mask.fast_match_streak = 0
+                mask.fast_miss_streak += 1
+                if mask.state == MaskState.TENTATIVE and mask.fast_miss_streak >= self.cfg.fast_tentative_max_misses:
+                    mask.transition("demoted", fast_ts, detected_frame_ts, uid_to_event_frame_id.get(uid, 0), reason="miss_streak")
             if drift_skipped:
                 bench.count("tracker_fast_drift_skipped", drift_skipped)
             # Log agrégé une fois par tick fast
@@ -199,20 +219,24 @@ class Tracker:
             # Comptage unique post-purge (fusionne return + instrumentation)
             confirmed = []
             n_pending = 0
+            n_tentative = 0
             n_lost = 0
             for m in self.registry.masks:
                 if m.state == MaskState.CONFIRMED:
                     confirmed.append(m)
                 elif m.state == MaskState.PENDING:
                     n_pending += 1
+                elif m.state == MaskState.TENTATIVE:
+                    n_tentative += 1
                 elif m.state == MaskState.LOST:
                     n_lost += 1
 
             n_confirmed = len(confirmed)
             bench.gauge("tracker_confirmed", n_confirmed)
             bench.gauge("tracker_pending", n_pending)
+            bench.gauge("tracker_tentative", n_tentative)
             bench.gauge("tracker_lost", n_lost)
-            bench.gauge("tracker_masks_total", n_confirmed + n_pending + n_lost)
+            bench.gauge("tracker_masks_total", n_confirmed + n_pending + n_tentative + n_lost)
 
             return confirmed
 

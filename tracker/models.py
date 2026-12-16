@@ -15,6 +15,9 @@ class TrackerConfig:
     expire_after_lost_s: float
     confirm_after: int
     fast_max_drift_s: float
+    fast_tentative_min_matches: int
+    fast_tentative_max_misses: int
+    fast_suspect_timeout_s: float
     fast_lost_after_s: float
     weights_source_slow: tuple[float, ...]
     weights_source_fast: tuple[float, ...]
@@ -51,6 +54,8 @@ class TrackerConfig:
             "screen_w": ("screen.width", 1), "screen_h": ("screen.height", 1),
             "max_masks": ("masks.max_masks", 1),
             "confirm_after": ("tracker.lifecycle.confirm_after", 1),
+            "fast_tentative_min_matches": ("tracker.lifecycle.fast_tentative_min_matches", 1),
+            "fast_tentative_max_misses": ("tracker.lifecycle.fast_tentative_max_misses", 1),
             "hash_history_max": ("masks.hash_history_max", 1),
             "hash_top_k": ("masks.hash_top_k", 1),
         }
@@ -60,7 +65,7 @@ class TrackerConfig:
         paths = {
             "lost_after_s":"tracker.lifecycle.lost_after_s", "max_slow_age_s":"tracker.lifecycle.max_slow_age_s",
             "expire_after_lost_s":"tracker.lifecycle.expire_after_lost_s", "fast_max_drift_s":"masks.fast_max_drift_s",
-            "fast_lost_after_s":"masks.fast_lost_after_s", "dt_cap":"masks.motion.dt_cap",
+            "fast_lost_after_s":"masks.fast_lost_after_s", "fast_suspect_timeout_s":"tracker.lifecycle.fast_suspect_timeout_s", "dt_cap":"masks.motion.dt_cap",
             "dt_slow_max":"masks.motion.dt_slow_max", "continuity_tau_s":"masks.associator.continuity_tau_s",
         }
         for field, path in paths.items():
@@ -90,6 +95,8 @@ class TrackerConfig:
                     errors.append(f"{path}: doit être un tuple de deux nombres finis, reçu {w!r}")
                 elif abs(sum(w)-1.0)>1e-6:
                     errors.append(f"{path}: les poids doivent sommer à 1.0, reçu {w!r}")
+        if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("fast_suspect_timeout_s","lost_after_s")) and not values["fast_suspect_timeout_s"] < values["lost_after_s"]:
+            errors.append("tracker.lifecycle.fast_suspect_timeout_s: doit être < tracker.lifecycle.lost_after_s")
         if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("fast_lost_after_s","fast_max_drift_s")) and not values["fast_lost_after_s"] > values["fast_max_drift_s"]:
             errors.append("masks.fast_lost_after_s: doit être strictement > masks.fast_max_drift_s (C1)")
         if all(k in values and isinstance(values[k],(int,float)) and not isinstance(values[k],bool) for k in ("max_slow_age_s","lost_after_s")) and not values["max_slow_age_s"] < values["lost_after_s"]:

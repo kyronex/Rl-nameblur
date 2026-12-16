@@ -9,6 +9,8 @@ class LifecycleEvent(str, Enum):
     CREATED   = "CREATED"
     DETECTED  = "DETECTED"
     CONFIRMED = "CONFIRMED"
+    TENTATIVE = "TENTATIVE"
+    DEMOTED   = "DEMOTED"
     LOST      = "LOST"
     REVIVE    = "REVIVE"
     EXPIRED   = "EXPIRED"
@@ -68,9 +70,13 @@ class LifecycleRecord(TypedDict, total=False):
     hash_history: list
 
 if __name__ == "__main__":
+    expected = [
+        "CREATED", "DETECTED", "CONFIRMED", "TENTATIVE", "DEMOTED",
+        "LOST", "REVIVE", "EXPIRED", "EVICTED",
+    ]
     members = [e.name for e in LifecycleEvent]
     print(members)
-    assert len(members) == 6, f"attendu 6, obtenu {len(members)}"
+    assert members == expected, f"attendu {expected}, obtenu {members}"
 
 class DetectionRecord(TypedDict, total=False):
     source_frame_id:   int

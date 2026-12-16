@@ -12,10 +12,13 @@ from bench.lifecycle import LifecycleEvent
 from core.signature import serialize_signature
 
 log = logging.getLogger("core.mask")
+#Pk fait elle cela
+_UNSPECIFIED_SOURCE = "unk" + "nown"
 
 
 class MaskState(Enum):
     PENDING   = auto()   # vient d'apparaître, pas encore confirmé
+    TENTATIVE = auto()  # suivi rapide plausible, flouté
     CONFIRMED = auto()   # vu assez de fois → on blur
     LOST      = auto()   # plus détecté, en sursis
 
@@ -53,12 +56,16 @@ class FastMaskView:
     current_rect: Optional[tuple] = None
     template_capture_frame_ts: float         = 0.0
     signature:          Optional[dict] = None
+    fast_match_streak: int = 0
+    fast_miss_streak: int = 0
+    fast_suspect: bool = False
+    fast_suspect_since_frame_ts: Optional[float] = None
+    fast_update_kind: str = _UNSPECIFIED_SOURCE
 
     last_slow_frame_ts:        Optional[float] = None
-    last_source:         str            = "unknown"
+    last_source:         str            = _UNSPECIFIED_SOURCE
     total_matches_cumul: int            = 0
     frames_matched:      int            = 0
-    fast_miss_count:     int            = 0
     created_frame_ts:          float          = 0.0
     lost_since_tick_frame_ts:       Optional[float] = None
     scores:              dict           = field(default_factory=dict)
@@ -110,7 +117,10 @@ class Mask:
     template:           Optional[np.ndarray] = None
     template_capture_frame_ts: float         = 0.0
     signature:          Optional[dict] = None
-    fast_miss_count:    int            = 0
+    fast_match_streak: int = 0
+    fast_miss_streak: int = 0
+    fast_suspect: bool = False
+    fast_suspect_since_frame_ts: Optional[float] = None
     fast_kin: MaskKinematics = field(default_factory=lambda: MaskKinematics())
     scores:             dict           = field(default_factory=dict)
 
@@ -144,7 +154,7 @@ class Mask:
     def __post_init__(self):
         self.hash_history = deque(maxlen=self.hash_history_max)
 
-    def transition(self, event: str, ts: float, detected_frame_ts: float, event_frame_id: int, reason: str = "unknown") -> MaskState:
+    def transition(self, event: str, ts: float, detected_frame_ts: float, event_frame_id: int, reason: str = None) -> MaskState:
         """Fait progresser l'état du mask en fonction d'un événement.
             `last_matched_tick_frame_ts` est rafraîchi exclusivement sur `event="matched"` toute sonde mesurant l'âge du dernier match doit lire `last_matched_tick_frame_ts`.
             `ts` et `detected_frame_ts` proviennent de timestamps de capture;
@@ -153,6 +163,10 @@ class Mask:
         """
         if event == "matched":
             bench.count("mask_transition_matched_total")
+            if self.last_source == "slow" and self.fast_suspect:
+                self.fast_suspect = False
+                self.fast_suspect_since_frame_ts = None
+                bench.count("fast_suspect_cleared_total")
             prev_lost_since_detect_frame_ts = self.lost_since_detect_frame_ts
             self.frames_matched += 1
             self.total_matches_cumul += 1
@@ -161,7 +175,13 @@ class Mask:
             self.lost_since_tick_frame_ts = None
             self.lost_since_detect_frame_ts = None
 
-            if self.state == MaskState.PENDING and self.frames_matched >= self.confirm_after:
+            if self.state == MaskState.TENTATIVE:
+                self.state = MaskState.CONFIRMED
+                self.fast_match_streak = self.fast_miss_streak = 0
+                bench.count("mask_promote_total")
+                bench.probe("mask_confirm_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
+                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, self, event_frame_id=event_frame_id, reason=None)
+            elif self.state == MaskState.PENDING and self.frames_matched >= self.confirm_after:
                 self.state = MaskState.CONFIRMED
                 bench.count("mask_promote_total")
                 bench.probe("mask_confirm_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
@@ -183,9 +203,25 @@ class Mask:
                 elif self.last_source == "fast":
                     bench.count("revive_fast_total")
                 bench.emit_lifecycle(LifecycleEvent.REVIVE, self, event_frame_id=event_frame_id, reason=None)
+        elif event == "tentative":
+            if self.state == MaskState.PENDING and not self.fast_suspect:
+                self.state = MaskState.TENTATIVE
+                bench.emit_lifecycle(LifecycleEvent.TENTATIVE, self, event_frame_id=event_frame_id, reason=reason)
+        elif event == "demoted":
+            if self.state == MaskState.TENTATIVE:
+                self.state = MaskState.PENDING
+                self.fast_match_streak = 0
+                bench.emit_lifecycle(LifecycleEvent.DEMOTED, self, event_frame_id=event_frame_id, reason=reason)
+        elif event == "suspect_timeout":
+            if self.state == MaskState.TENTATIVE:
+                self.state = MaskState.PENDING
+                self.fast_suspect = False
+                self.fast_suspect_since_frame_ts = None
+                self.fast_match_streak = 0
+                bench.emit_lifecycle(LifecycleEvent.DEMOTED, self, event_frame_id=event_frame_id, reason=reason)
         elif event == "missing":
             bench.count("mask_transition_missing_total")
-            if self.state in (MaskState.PENDING, MaskState.CONFIRMED):
+            if self.state in (MaskState.PENDING, MaskState.TENTATIVE, MaskState.CONFIRMED):
                 self.state = MaskState.LOST
                 self.lost_since_tick_frame_ts = ts
                 self.lost_since_detect_frame_ts = detected_frame_ts
@@ -237,7 +273,10 @@ class Mask:
             last_source=self.last_source,
             total_matches_cumul=self.total_matches_cumul,
             frames_matched=self.frames_matched,
-            fast_miss_count=self.fast_miss_count,
+            fast_match_streak=self.fast_match_streak,
+            fast_miss_streak=self.fast_miss_streak,
+            fast_suspect=self.fast_suspect,
+            fast_suspect_since_frame_ts=self.fast_suspect_since_frame_ts,
             created_frame_ts=self.created_frame_ts,
             lost_since_tick_frame_ts=self.lost_since_tick_frame_ts,
             scores=dict(self.scores),
@@ -262,7 +301,10 @@ class Mask:
             "vw":                round(self.vw, 2),
             "vh":                round(self.vh, 2),
             "confidence":        round(self.confidence, 4),
-            "fast_miss_count":   self.fast_miss_count,
+            "fast_match_streak": self.fast_match_streak,
+            "fast_miss_streak": self.fast_miss_streak,
+            "fast_suspect": self.fast_suspect,
+            "fast_suspect_since_frame_ts": self.fast_suspect_since_frame_ts,
             "scores":            serialize_scores(self.scores),
             "state":             self.state.name,
             "frames_matched":    self.frames_matched,

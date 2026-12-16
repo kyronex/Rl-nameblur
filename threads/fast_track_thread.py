@@ -242,7 +242,7 @@ class FastTrackThread:
                         for v in views:
                             self._last_known[v.uid] = {"rect": v.rect, "stale": 0, "ts": frame_ts}
                             updates.append((v.uid, v.rect, 1.0, 0.0, 0.0,
-                                            replace(v, current_rect=v.rect, confidence=1.0, last_source="fast", last_detected_frame_id=frame_id)))
+                                            replace(v, current_rect=v.rect, confidence=1.0, last_source="fast", last_detected_frame_id=frame_id,fast_update_kind="bypass")))
                         self._publish(ctx, generation, tuple(updates), (), tuple(views))
                         continue
                     # ── 4. Tracking par view ──
@@ -372,7 +372,7 @@ class FastTrackThread:
                                 last_state["stale"] = 0
                                 last_state["bypass_streak"] = 0
                                 last_state["ts"]   = frame_ts
-                                results.append((v.uid, ncc_rect, score,last_state.get("vx_f", 0.0),last_state.get("vy_f", 0.0),replace(v, current_rect=ncc_rect, confidence=score,last_source="fast",last_detected_frame_id=frame_id)))
+                                results.append((v.uid, ncc_rect, score,last_state.get("vx_f", 0.0),last_state.get("vy_f", 0.0),replace(v, current_rect=ncc_rect, confidence=score,last_source="fast",last_detected_frame_id=frame_id,fast_update_kind="ncc")))
                                 bench.count("fast_tracked_ncc_total")
                             elif ncc_bypassed:
                                 last_state["bypass_streak"] = last_state.get("bypass_streak", 0) + 1
@@ -390,7 +390,7 @@ class FastTrackThread:
                                 last_state["rect"] = candidate_rect
                                 last_state["stale"] = 0
                                 last_state["ts"]    = frame_ts
-                                results.append((v.uid, candidate_rect, 1.0,last_state.get("vx_f", 0.0), last_state.get("vy_f", 0.0),replace(v, current_rect=candidate_rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id)))
+                                results.append((v.uid, candidate_rect, 1.0,last_state.get("vx_f", 0.0), last_state.get("vy_f", 0.0),replace(v, current_rect=candidate_rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id,fast_update_kind="bypass")))
                                 bench.count("fast_tracked_bypass_total")
                             else:
                                 if (v.template is not None and v.template_capture_frame_ts > 0

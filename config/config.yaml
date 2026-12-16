@@ -106,6 +106,9 @@ tracker:
     lost_after_s: 1.2 # TTL avant transition CONFIRMED/PENDING → LOST si aucun match (slow OU fast) reçu. Pilote last_seen_ts. Site unique : registry.py › tick_and_expire.  # [CHAUD] nouveaux masques seulement
     max_slow_age_s: 0.5 # à calibrer  # [CHAUD]
     expire_after_lost_s: 1.5 # LOST → purge si LOST depuis N secondes  # [CHAUD] nouveaux masques seulement
+    fast_tentative_min_matches: 3
+    fast_tentative_max_misses: 2
+    fast_suspect_timeout_s: 0.5 # provisoire, calibrer en L7.1
     confirm_after: 1 # Nbr de frames matchées consécutives pour passer PENDING → CONFIRMED (mask.py › transition / registry.py › create)  # [CHAUD] nouveaux masques seulement
   bank:
     path: "logs/json/bank.jsonl" # [FROID]
