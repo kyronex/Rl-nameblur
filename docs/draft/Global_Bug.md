@@ -1,9 +1,9 @@
 # Plan Directeur Unifié d’Architecture et de Refactorisation (Autonome)
 
-> Document autonome consolidant l’audit technique et le séquencement des lots du refactor du floutage des nameplates Rocket League. L1.1, L1.2, L1.3, L2.0, L2.1, L2.2 et L2.1b sont réalisés selon les validations consignées; L2.1b est **validé (run réel OK)**. E2/CT-1 et le lot continuité CT-2/CT-3/CT-4 sont **validés par run réel**; la précondition runtime de L3.1 est donc satisfaite. Le lot R3, L3.1 et L4.1 sont **validés par run réel (2026-12-12)**. Pour L4.1, les compteurs `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*` ont été observés lors d’un run réussi. Le prochain lot est L5.1. Les autres travaux restent à faire sauf statut explicite.
+> Document autonome consolidant l’audit technique et le séquencement des lots du refactor du floutage des nameplates Rocket League. L1.1, L1.2, L1.3, L2.0, L2.1, L2.2 et L2.1b sont réalisés selon les validations consignées; L2.1b est **validé (run réel OK)**. E2/CT-1 et le lot continuité CT-2/CT-3/CT-4 sont **validés par run réel**; la précondition runtime de L3.1 est donc satisfaite. Le lot R3, L3.1 et L4.1 sont **validés par run réel (2026-12-12)**. Pour L4.1, les compteurs `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*` ont été observés lors d’un run réussi. Le prochain lot est L5.1a. Les autres travaux restent à faire sauf statut explicite.
 > **Guide d’onboarding développeur & conventions d’adaptation**
 >
-> - **Lire et exécuter :** suivre strictement la séquence de sous-lots L1 → L8 indiquée ci-dessous (y compris l’ordre exact L4.1 → L5.1 → L4.2). Chaque sous-lot est un commit exécutable. Les ARB-1 à ARB-16 sont des contrats bloquants : ne pas coder un lot qui les contourne. Chaque gate de clôture exige tests pertinents et validation visuelle de sa checklist; preuves absentes restent « non vérifiables ».
+> - **Lire et exécuter :** suivre strictement la séquence de sous-lots L1 → L8 indiquée ci-dessous (y compris l’ordre exact L4.1 → L5.1a → L5.1b → L5.1c → L4.2). Chaque sous-lot est un commit exécutable. Les ARB-1 à ARB-16 sont des contrats bloquants : ne pas coder un lot qui les contourne. Chaque gate de clôture exige tests pertinents et validation visuelle de sa checklist; preuves absentes restent « non vérifiables ».
 > - **Références d’implémentation :** constantes numériques, noms de champs/méthodes et signatures des blocs « Spécifications bas niveau & invariants (référence d’implémentation) » sont des valeurs cibles de référence. Les adapter aux conventions du code réel si nécessaire, sans violer les invariants mathématiques, l’ordre des transformations, la monotonie des identifiants ni les règles de concurrence/propriété. Aucune adaptation ne réintroduit un contrat temporaire rejeté. Les paramètres chiffrés ci-dessous qui ne sont pas calibrés sont des valeurs par défaut à calibrer (RuntimeConfig, ou configuration du composant concerné); des micro-arbitrages auront lieu lors de l’intégration.
 > - **Pourquoi cette architecture :** pipeline hybride sur flux de jeu de type Rocket League : un Fast Path temps réel maintient une sortie à faible latence, tandis qu’un Slow Path OCR/détection asynchrone confirme les identités. La latence et le retard accumulé comptent; une erreur de frame ou une course peut laisser fuiter une zone sensible, et les buffers, événements, handles ou allocations cumulés menacent la stabilité des longues sessions.
 
@@ -36,7 +36,7 @@
 | `0.0` par défaut; à revoir | Champs de frame listés ci-dessous; voir détails juste après le tableau.        |
 | Obligatoire                | `last_detected_frame_ts`                                                       |
 
-- Les sentinelles numériques et les gardes `template_capture_frame_ts > 0` dans `threads/fast_track_thread.py` (env. lignes 287–305, 326–337, 367–387) restent à revoir en L5.1. Les champs concernés sont `template_capture_frame_ts`, `last_matched_tick_frame_ts`, `created_frame_ts` et `last_seen_detect_frame_ts`; ne pas modifier leurs défauts dans ce lot.
+- Les sentinelles numériques et les gardes `template_capture_frame_ts > 0` dans `threads/fast_track_thread.py` (env. lignes 287–305, 326–337, 367–387) restent à revoir en L5.1c. Les champs concernés sont `template_capture_frame_ts`, `last_matched_tick_frame_ts`, `created_frame_ts` et `last_seen_detect_frame_ts`; ne pas modifier leurs défauts dans ce lot.
 
 ## 2. Arbitrages
 
@@ -54,9 +54,9 @@
 - **ARB-11 — Contrat Fast en suspicion.** `fast_suspect` figure dans `FastMaskView` et dans la construction du snapshot. Fast ne repropose pas en boucle `fast_lost_report` pour un masque déjà suspect.
 - **ARB-12 — Bypass NCC désactivé en suspicion.** Lorsque `fast_suspect` est vrai, le bypass est désactivé et un `matchTemplate` est exécuté pour chaque masque suspect et chaque tick; le surcoût est attendu et évite de prendre un score synthétique de bypass pour une validation.
 - **ARB-13 — Cohérence documentaire des règles de suspicion.** Les règles antérieures contradictoires, notamment toute sortie déclenchée par un nombre de correspondances Fast, sont remplacées par les arbitrages ARB-9 à ARB-12.
-- **ARB-14 — Cycle de vie et floutage (décision héritée, correspondance en annexe).** `PENDING` n’est jamais flouté. À la création, la détection Slow compte comme première détection: si `confirm_after <= 1`, création directement en `CONFIRMED`; sinon `PENDING`. Après le nombre requis de matchs Fast consécutifs, un masque `PENDING` devient `TENTATIVE`, jamais `CONFIRMED`; les matchs Fast maintiennent `TENTATIVE` sans confirmer. Une nouvelle détection Slow incrémente `slow_detection_count`; seul le seuil `confirm_after` atteint par Slow confirme. Un `fast_lost_report` accepté place `fast_suspect=true` en `PENDING`/`TENTATIVE` sans les faire passer à `LOST`, et fait passer un `CONFIRMED` à `LOST`; Fast ne réactive jamais et un résultat Fast sur `LOST` est ignoré. Un Slow accepté lève la suspicion; une détection Slow réactive `LOST→CONFIRMED` uniquement si le masque était déjà confirmé. Les états non confirmés sont directement supprimés sur TTL ou garde-fou `unconfirmed_max_slow_gap_s`; un `LOST` expiré est supprimé. Toute suppression émet une seule fois `REMOVED` avec un motif; la correspondance exacte des motifs est différée au lot L4.2 (motifs à définir); `REMOVED` est un événement, jamais un état de masque. La priorité d’éviction est `LOST < PENDING < TENTATIVE < CONFIRMED`; toute montée d’état remet à zéro `fast_match_streak` et `fast_miss_count`, sans effacer `slow_detection_count` ni les totaux bench. Le snapshot Fast porte `fast_suspect`, exclut `LOST` et inclut les états non confirmés; le bypass NCC est désactivé sur les masques suspects. Le détail d’intégration est rattaché au sous-lot L4.2 et aux points associés.
+- **ARB-14 — Cycle de vie et floutage.** En L4.2, `PENDING` n’est jamais flouté; une création Slow compte comme première détection (`confirm_after <= 1` crée directement `CONFIRMED`, sinon `PENDING`). Fast ne confirme ni ne réactive. Le contrat de rapports Fast livré en L5.1a suit strictement `force_lost`: `PENDING` et `CONFIRMED` peuvent passer à `LOST`; les autres états ne changent pas. Toute suppression émet une seule fois `REMOVED` avec un motif (motifs définis en L4.2); `REMOVED` est un événement, jamais un état de masque. La purge d’un `LOST` expiré reste distincte de sa transition en `LOST`. Les règles lifecycle détaillées, la grâce par masque A6.2, le drain atomique, la priorité d’éviction et les transitions de suppression sont intégrés ensemble en L4.2. Le snapshot Fast exclut `LOST`; bypass NCC pour les masques suspects relève des décisions d’intégration L4.2.
 - **ARB-15 — Slow vide et génération Fast (décision héritée, correspondance en annexe).** Un résultat Slow vide qui passe le contrôle de fraîcheur est frais: L4.1 incrémente `slow_generation` et invalide ainsi les résultats Fast antérieurs, sans appliquer de détections ni provoquer de perte immédiate. Il alimente le suivi A1 en observation; l’enforcement du voile plein écran reste différé à L6.1 après validation visuelle. Les masques demeurent régis par l’échéance ARB-16 ou le garde-fou Slow-gap des états non confirmés; `max_slow_age_s` reste applicable.
-- **ARB-16 — Échéance de passage en LOST (dérogation temporaire jusqu’à L5.1).** La cible est `expire_at = max(last_slow_frame_ts + lost_after_s, last_fast_frame_ts + fast_lost_after_s)`, en omettant le terme Fast si `last_fast_frame_ts is None`; comparer à la frame, sans horloge murale. Cette échéance gouverne exclusivement le passage en `LOST`, pas la purge d’un masque déjà `LOST`. La purge demeure `lost_since_tick_frame_ts + expire_after_lost_s` selon ARB-14. Jusqu’à la fin de L5.1, le passage en `LOST` reste le comportement historique `last_matched_tick_frame_ts + lost_after_s`, évalué par `is_elapsed`: les matchs Fast rafraîchissent `last_matched_tick_frame_ts` mais ne rafraîchissent pas `last_slow_frame_ts`; appliquer maintenant la formule ARB-16 ferait perdre plus tôt les masques suivis seulement par Fast. L5.1 retire cette dérogation et applique la formule d’échéance sur la première frame où `frame_ts >= expire_at`. `is_elapsed` est conservé partout, notamment pour la purge et le garde-fou de dérive Fast/Slow; il n’est pas remplacé par des comparaisons brutes. Les états non confirmés et le garde-fou `unconfirmed_max_slow_gap_s` restent régis par ARB-14. Appliquer `lost_after_s <= fast_max_drift_s + fast_lost_after_s`.
+- **ARB-16 — Échéance de passage en LOST (dérogation temporaire jusqu’à L5.1b).** La cible est `expire_at = max(last_slow_frame_ts + lost_after_s, last_fast_frame_ts + fast_lost_after_s)`, en omettant le terme Fast si `last_fast_frame_ts is None`; comparer à la frame, sans horloge murale. Cette échéance gouverne exclusivement le passage en `LOST`, pas la purge d’un masque déjà `LOST`. La purge demeure `lost_since_tick_frame_ts + expire_after_lost_s` selon ARB-14. Jusqu’à la fin de L5.1b, le passage en `LOST` reste le comportement historique `last_matched_tick_frame_ts + lost_after_s`, évalué par `is_elapsed`: les matchs Fast rafraîchissent `last_matched_tick_frame_ts` mais ne rafraîchissent pas `last_slow_frame_ts`; appliquer maintenant la formule ARB-16 ferait perdre plus tôt les masques suivis seulement par Fast. L5.1b retire cette dérogation et applique la formule d’échéance sur la première frame où `frame_ts >= expire_at`. `is_elapsed` est conservé partout, notamment pour la purge et le garde-fou de dérive Fast/Slow; il n’est pas remplacé par des comparaisons brutes. Les états non confirmés et le garde-fou `unconfirmed_max_slow_gap_s` restent régis par ARB-14, appliqué en L4.2. Appliquer `lost_after_s <= fast_max_drift_s + fast_lost_after_s`.
 
 ### Journal des décisions et points ouverts
 
@@ -96,9 +96,9 @@ Les identifiants CT-1 à CT-5 sont les seules références normatives des cinq s
 
 Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du commit et la validation visuelle est le critère de clôture. Les sous-lots sont ordonnés pour limiter les contrats temporaires. Tous les points sources gardent leurs identifiants originaux; le statut et la référence de code sont dans le registre de la section 4.
 
-**Ordre d’exécution exact :** L1.1 → L1.2 → L1.3 → L2.0 → L2.1 → L2.2 → L2.1b → E2 (CT-1) → lot continuité CT-2/CT-3/CT-4 instrumenté sans fail-fast → R3 (lecture Bench synchronisée, validé par run réel le 2026-12-12) → L3.1 (validé par run réel le 2026-12-12) → L4.1 (validé par run réel le 2026-12-12; compteurs Slow/A1 observés) → L5.1 (prochain lot : Fast proposeur / écrivain unique) → L4.2 (cycle lifecycle/drain intégral) → L6.1 → L7.1 → lot dumper L7.2 (CT-5) → L8.1 → L8.2 → L8.3. L4 est donc volontairement livré en deux sous-lots autour de L5 afin d’éviter que les transitions lifecycle précèdent l’application Fast exclusivement par `main`; l’application tourne après chaque commit. L’invariant LOST est instrumenté sans exception; sa validation par run réel a précédé L3.1.
+**Ordre d’exécution exact :** L1.1 → L1.2 → L1.3 → L2.0 → L2.1 → L2.2 → L2.1b → E2 (CT-1) → lot continuité CT-2/CT-3/CT-4 instrumenté sans fail-fast → R3 (lecture Bench synchronisée, validé par run réel le 2026-12-12) → L3.1 (validé par run réel le 2026-12-12) → L4.1 (validé par run réel le 2026-12-12; compteurs Slow/A1 observés) → L5.1a (prochain lot : Fast proposeur / écrivain unique) → L5.1b → L5.1c → L4.2 (cycle lifecycle/drain intégral) → L6.1 → L7.1 → lot dumper L7.2 (CT-5) → L8.1 → L8.2 → L8.3. L4 est donc volontairement livré en deux sous-lots autour de L5 afin d’éviter que les transitions lifecycle précèdent l’application Fast exclusivement par `main`; l’application tourne après chaque commit. L’invariant LOST est instrumenté sans exception; sa validation par run réel a précédé L3.1.
 
-**Prochaines étapes :** L2.1b, E2/CT-1, le lot continuité CT-2/CT-3/CT-4, R3 et L3.1 sont **validés par run réel** (R3 et L3.1 le 2026-12-12); la précondition CT-4 de L3.1 est satisfaite. **L4.1 est validé par run réel le 2026-12-12; les compteurs `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*` ont été observés. Le prochain lot est L5.1**, puis L4.2 selon l’ordre de séquencement. Le lot dumper CT-5 est rattaché à L7.2. La séquence complète figure ci-dessus.
+**Prochaines étapes :** L2.1b, E2/CT-1, le lot continuité CT-2/CT-3/CT-4, R3 et L3.1 sont **validés par run réel** (R3 et L3.1 le 2026-12-12); la précondition CT-4 de L3.1 est satisfaite. **L4.1 est validé par run réel le 2026-12-12; les compteurs `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*` ont été observés. Le prochain lot est L5.1a**, puis L5.1b, L5.1c et L4.2 selon l’ordre de séquencement. Le lot dumper CT-5 est rattaché à L7.2. La séquence complète figure ci-dessus.
 
 **Points ouverts/à suivre encore consignés au plan :** P09 demeure Non conforme/à faire et est affecté à L8.2 (après P07/L5), avec reconstruction coordonnée et snapshot cohérent par cycle; FastTrackConfig et les reloads de Tracker/Fast sont explicitement reportés à cette fiche. P05.2 est clos avec L1.1 : base de temps commune vérifiée sans réserve (cv2, dxcam, mss et wgc utilisent perf_counter(); frame_ts est transmis sans modification jusqu’à la sortie). La fiche L1.1 indique `core/mask.py` et `bench/bench.py` vérifiés; le commit 2 valide les changements latence négative de `core/mask.py` selon la déclaration utilisateur. `bench/bench.py` n’est pas dans les fichiers des deux commits L1.2; aucune nouvelle vérification de ce fichier n’est rapportée pour L1.2. Les statuts de validation runtime restent fondés sur les déclarations utilisateur, non rejouées indépendamment ici. Le risque de confidentialité des masques `LOST` non floutés reste OUVERT. Autres éléments explicitement ouverts ou différés dans le plan : motifs REMOVED à définir en L4.2, plafond de `matchTemplate` à décider en L7.1, taille du ring et politique de copies de frames à décider en L7.2, P08.1 (Partiel/ouvert, décision notification après profilage), P02.2/P03.4 (Non vérifiables sans preuves runtime), P06 (Partiel), ainsi que P05.4/P08 et les lots restants des phases L2–L8 à exécuter.
 
@@ -148,9 +148,9 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 **Décisions et résultat par lot :** I1 concerne l’usage cohérent des temps de frame et l’absence de substitutions timestamp implicites. L2.0 est clos : l’utilisateur l’a testé et confirme l’absence de bug/régression. Ses substitutions timestamp implicites confirmées ont été retirées; une entrée requise à `None` est ignorée et comptée, sans mutation du masque. L2.1 est une migration mécanique : les noms décrivent la source/sémantique, y compris les clés JSON sérialisées, sans modifier la logique. La table nomme chaque champ et son sens/source. `last_fast_frame_ts` garde le défaut `None`, sans écriture. La référence de continuité est la dernière mise à jour Slow, sinon la détection initiale; elle est portée par l’accessor `Mask.continuity_ref_frame_ts`. Les deux timestamps ne sont pas fusionnés car le Fast path diverge du Slow (temps/mise à jour et flux d’application distincts). L2.2 fixe l’identité lifecycle `event_frame_id`; L2.1b la conserve et introduit le transfert typé du contexte sans changer ce contrat.
 
-**Transition et expiration :** ARB-16 reste provisoirement dérogé jusqu’à L5.1 : transition en `LOST` selon `last_matched_tick_frame_ts + lost_after_s`, évaluée par `is_elapsed`. Les matchs Slow/Fast rafraîchissent ce temps de tick; Fast ne rafraîchit pas `last_slow_frame_ts`. La purge d’un masque déjà `LOST` reste `lost_since_tick_frame_ts + expire_after_lost_s`, par `is_elapsed`. En L5.1, lever cette dérogation et appliquer la formule ARB-16 (référence Slow/Fast) à la frame; la purge ne change pas. Règle de continuité : « référence de continuité = dernière mise à jour Slow, sinon détection initiale ». `Mask.continuity_ref_frame_ts` est l’unique accessor de cette référence : renvoie la dernière mise à jour Slow si elle existe, sinon la détection initiale; si aucune mise à jour Slow n’existe, `last_slow_frame_ts` vaut `None` (contrat TS-2). Ne pas confondre dernier match tick (Fast ou Slow), détection initiale et dernière mise à jour Slow.
+**Transition et expiration :** ARB-16 reste provisoirement dérogé jusqu’à L5.1b : transition en `LOST` selon `last_matched_tick_frame_ts + lost_after_s`, évaluée par `is_elapsed`. Les matchs Slow/Fast rafraîchissent ce temps de tick; Fast ne rafraîchit pas `last_slow_frame_ts`. La purge d’un masque déjà `LOST` reste `lost_since_tick_frame_ts + expire_after_lost_s`, par `is_elapsed`. En L5.1b, lever cette dérogation et appliquer la formule ARB-16 (référence Slow/Fast) à la frame; la purge ne change pas. Règle de continuité : « référence de continuité = dernière mise à jour Slow, sinon détection initiale ». `Mask.continuity_ref_frame_ts` est l’unique accessor de cette référence : renvoie la dernière mise à jour Slow si elle existe, sinon la détection initiale; si aucune mise à jour Slow n’existe, `last_slow_frame_ts` vaut `None` (contrat TS-2). Ne pas confondre dernier match tick (Fast ou Slow), détection initiale et dernière mise à jour Slow.
 
-**Critères de test :** en L2.0, `LOST` survient et est purgé comme avant; None aux entrées de timestamp saute l’opération, ne modifie pas les masques et augmente `missing_ts_total`; absence de temps ne parvient jamais à `is_elapsed`. En L5.1, vérifier le seuil exact `frame_ts >= expire_at` à la première frame atteignant l’échéance, avec tests autour de la frontière et aucune horloge murale.
+**Critères de test :** en L2.0, `LOST` survient et est purgé comme avant; None aux entrées de timestamp saute l’opération, ne modifie pas les masques et augmente `missing_ts_total`; absence de temps ne parvient jamais à `is_elapsed`. En L5.1b, vérifier le seuil exact `frame_ts >= expire_at` à la première frame atteignant l’échéance, avec tests autour de la frontière et aucune horloge murale.
 **Fichiers L2.1 :** `core/mask.py`, `tracker/registry.py`, `tracker/tracker.py`, `tracker/motion.py`, `tracker/associator.py`, `threads/fast_track_thread.py`, `core/bank.py`, `core/box.py`, `bench/bench.py`, `bench/lifecycle.py`, plus toute autre référence trouvée par recherche d’attributs. `main.py` inspecté : les noms locaux `fast_ts` et `last_detected_ts` restent inchangés, seul argument attribut concerné migre lorsqu’il existe. Pas de modification `main.py` nécessaire. Le record lifecycle et le dumper utilisent `event_frame_id` depuis L2.2; `last_detected_frame_id` désigne seulement la provenance de détection.
 **Dépendances :** L1.3; L2.0 clos précède L2.1. L2.2 précède L2.1b (validé (run réel OK)); E2 puis le lot continuité et l’invariant LOST précèdent L3.1. L2.2 prépare L4 (tampon, dumper).
 
@@ -158,7 +158,7 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 - **`last_detected_ts` → `last_detected_frame_ts` :** Temps de la détection la plus récente portée par Mask/FastMaskView; frame d’origine de la détection. Lecteurs/écrivains à migrer : Mask, FastMaskView, motion, Fast margin/fast thread, tracker, associator (référence de continuité), bank JSON et autres consommateurs.
 - **`created_ts` → `created_frame_ts` :** Timestamp frame fourni à la création; origine des latences confirm/LOST. Lecteurs/écrivains à migrer : registry création, Mask, FastMaskView, `mask.py` probes vers ~157/~175, bench lifecycle/JSONL et bank.
-- **`last_seen_ts` → `last_matched_tick_frame_ts` :** Timestamp du passage Slow/Fast qui a matché; référence actuelle du délai de LOST jusqu’à L5.1. Lecteurs/écrivains à migrer : transition Mask, registry expiration/éviction, bench/bank et tous lecteurs.
+- **`last_seen_ts` → `last_matched_tick_frame_ts` :** Timestamp du passage Slow/Fast qui a matché; référence actuelle du délai de LOST jusqu’à L5.1b. Lecteurs/écrivains à migrer : transition Mask, registry expiration/éviction, bench/bank et tous lecteurs.
 - **`last_seen_frame_ts` → `last_seen_detect_frame_ts` :** Timestamp de détection capturée pour dernière observation de détection; distinct du timestamp de tick du match. Lecteurs/écrivains à migrer : Mask, registry `force_lost`, transition et copie FastMaskView si applicable.
 - **`lost_since_ts` → `lost_since_tick_frame_ts` :** Timestamp du passage Slow/Fast qui a déclaré LOST; base inchangée de la purge. Lecteurs/écrivains à migrer : transition, registry purge, bench lifecycle et bank.
 - **`lost_since_frame_ts` → `lost_since_detect_frame_ts` :** Timestamp de détection associé au passage LOST; utilisé pour la latence de réactivation. Lecteurs/écrivains à migrer : transition/revival, Mask, FastMaskView, bench/bank si exporté. Ce défaut a été corrigé par E2 (CT-1); la latence de réactivation reste calculée depuis la copie locale prise avant la remise à None.
@@ -211,16 +211,16 @@ Inventaire vérifié sur les sources réelles (lignes 1-indexées), pour prépar
 
 ### L4 — Application Slow, lifecycle et tampon atomique — observation A1
 
-**Points rattachés :** A4, A6.1, A6.2, A1/P05.3.15 (observation), P05.3.14, P05.3.11; ARB-15 (avancement de génération en L4.1), ARB-16, ARB-14, P05.3.6/.9, P05.7.6/.8, P5-9, P5-1…P5-9, P05.7.6a, P05.7.8a. L4.1 livre l’application Slow, l’observation A1 et l’avancement de génération; L4.2, après L5, livre les comportements lifecycle/expiration actifs et le drain atomique.
+**Points rattachés :** A4, A6.1, A6.2, A1/P05.3.15 (observation), P05.3.14, P05.3.11; ARB-15 (avancement de génération en L4.1), ARB-16, ARB-14, P05.3.6/.9, P05.7.6/.8, P5-9, P5-1…P5-9, P05.7.6a, P05.7.8a. L4.1 livre l’application Slow, l’observation A1 et l’avancement de génération; L4.2, après L5.1c, livre les règles lifecycle ARB-14, la grâce par masque (A6.2), le drain atomique et les comportements de purge.
 
 **Sous-lots / commits :**
 
-- **L4.1** — Application Slow, contrôles de fraîcheur et monotonie, garde du `seq`, incrément de `slow_generation` sur tout Slow frais (même vide) et sondes A1 en observation; aucune nouvelle règle lifecycle ou expiration, le comportement actuel reste en place jusqu’à L5.1 et L4.2.
-- **L4.2** — Après L5: règles lifecycle actives et purge `LOST` ARB-14, `REMOVED`, FIFO/drain atomique et compteurs associés; le passage ARB-16 en `LOST` est livré en L5.1.
+- **L4.1** — Application Slow, contrôles de fraîcheur et monotonie, garde du `seq`, incrément de `slow_generation` sur tout Slow frais (même vide) et sondes A1 en observation; aucune nouvelle règle lifecycle ou expiration, le comportement actuel reste en place jusqu’à L5.1a et L4.2.
+- **L4.2** — Après L5.1c: règles lifecycle actives et purge `LOST` ARB-14, A6.2, `REMOVED`, FIFO/drain atomique et compteurs associés; le passage ARB-16 en `LOST` est livré en L5.1b.
 
-**Périmètre / résultat :** L4.1 implémente l’acceptation des résultats Slow (application des détections non vides selon le chemin existant), les contrôles d’âge et de monotonie, la consommation du `seq`, le suivi du timestamp de capture et l’instrumentation A1 avec `a1_enforce=false`; tout résultat Slow frais, y compris vide, avance `slow_generation` (ARB-15). Aucune nouvelle règle lifecycle ou expiration n’est introduite; le comportement actuel reste en place jusqu’à L5.1 et L4.2. Cette génération est consommée par L5 pour rejeter les Fast obsolètes. En L5.1, le passage en `LOST` selon `expire_at` (ARB-16) est activé; après L5, L4.2 livre le lifecycle `REMOVED`, la FIFO bornée et son drain atomique unique vers JSONL/Dumper, l’ordre et les transitions ARB-14, dans un ensemble cohérent. Chaque record utilise `event_frame_id` de L2.2. Vérifier frame skipping et compteurs canoniques.
+**Périmètre / résultat :** L4.1 implémente l’acceptation des résultats Slow (application des détections non vides selon le chemin existant), les contrôles d’âge et de monotonie, la consommation du `seq`, le suivi du timestamp de capture et l’instrumentation A1 avec `a1_enforce=false`; tout résultat Slow frais, y compris vide, avance `slow_generation` (ARB-15). Aucune nouvelle règle lifecycle ou expiration n’est introduite; le comportement actuel reste en place jusqu’à L5.1a et L4.2. Cette génération est consommée par L5.1a pour rejeter les Fast obsolètes. En L5.1b, le passage en `LOST` selon `expire_at` (ARB-16) est activé; après L5.1c, L4.2 livre les règles lifecycle ARB-14, la grâce A6.2, `REMOVED`, la FIFO bornée et son drain atomique unique vers JSONL/Dumper. Chaque record utilise `event_frame_id` de L2.2. Vérifier frame skipping et compteurs canoniques.
 **Fichiers modifiés en L4.1 :** `main.py`, `tracker/models.py`. `bench/bench.py` conserve son API de compteur/gauge; vérifiée sur la version d’entrée identique en contenu, aucune modification n’est nécessaire. `tracker/registry.py` n’est pas modifié.
-**Dépendances :** L1-L3. L4.1 (application Slow, A4/A6 et A1 en observation) précède L5; la génération Slow livrée en L4.1 est consommée par L5 pour rejeter les propositions Fast obsolètes. L4.2 suit L5, car les transitions/rapports lifecycle sont appliqués par `main` seul. L2.2 est obligatoire avant les événements; L4 complet précède L6 strict.
+**Dépendances :** L1-L3. L4.1 (application Slow, A4/A6 et A1 en observation) précède L5; la génération Slow livrée en L4.1 est consommée par L5 pour rejeter les propositions Fast obsolètes. L4.2 suit L5.1c, car les transitions/rapports lifecycle sont appliqués par `main` seul. L2.2 est obligatoire avant les événements; L4 complet précède L6 strict.
 **Checklist visuelle (écran / sortie observable) :** L4.1 est validé par run réel le 2026-12-12; les compteurs Slow/A1 observés comprennent `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*`. En L4.2, vérifier expiration conforme, transitions/REMOVED et drain FIFO sans perte silencieuse; la frame lifecycle du dumper correspond à `event_frame_id`. Le gel/reprise reste observé sans activer le flou avant L6.
 **Tâches correspondantes :** L4.1 consomme le seuil déclaré dès L1.2 pour le rejet Slow trop vieux; les compteurs de rejet Slow ont été observés au run réel du 2026-12-12, sans déplacer sa déclaration. L4.2 déclare `unconfirmed_max_slow_gap_s=1.0` (à calibrer) et active C5 avec ARB-14.
 **Risques / effets de bord :** L4.1 évite délibérément l’activation du flou et des transitions; surveiller les faux positifs de gel. L4.2 comporte les changements actifs de cycle de vie après mise en place de l’écrivain unique Fast/main; un drain concurrent ou second lecteur répartit les événements. FIFO pleine: drop compté dans `events_dropped_total`; jamais de mutation du registry hors `main`.
@@ -233,23 +233,111 @@ Inventaire vérifié sur les sources réelles (lignes 1-indexées), pour prépar
 
 ### L5 — Fast proposeur; main seul écrivain du registry
 
-**Points rattachés :** A10, A7, P07, P05.3.3–3.4; détachement des vues Fast et retrait de l’accès direct au registry.
+**Points rattachés :** A10, A7, P07, P05.3.3–3.4; retrait de l’accès direct au registry par Fast.
 
-**Sous-lots / commits :**
+**Ordre des sous-lots :** L5.1a → L5.1b → L5.1c. Chaque sous-lot exige une validation par run réel.
 
-- **L5.1** — Un commit complet fusionnant A10+A7+P07: FastResult/fast_lost_report proposeur, application main, générations et snapshot isolé.
+#### L5.1a — Proposeur Fast, écrivain unique et génération
 
-**Périmètre / résultat :** Fusionner A10, A7 et P07: Fast calcule/propose FastResult et `fast_lost_report`; `main` seul applique au registry. Fast consomme la génération globale `slow_generation` fournie par L4.1, y compris après un résultat Slow vide; les résultats Fast d’une génération antérieure sont rejetés. Snapshot Fast immuable/détaché, payload typé, retrait du registry du worker et de `force_lost` direct. `fast_lost_report` a au plus une frame de retard conformément à la décision.
-**Fichiers touchés (références du document source) :** `threads/fast_track_thread.py`, `tracker/tracker.py`, `tracker/registry.py`, `core/mask.py`, `main.py`, `tracker/models.py`.
-**Dépendances :** L2-L4.1 (frame IDs, Slow generation et observation); contrat SlowResult L3. ARB-14 et drain sont finalisés en L4.2 après L5.
-**Checklist visuelle (écran / sortie observable) :** Après Slow, le tour accepte/rejette le résultat Fast selon génération; un rapport de perte modifie l’état au plus au cycle suivant. Fast ne confirme, ne réactive et ne lève pas fast_suspect; les masques `LOST` non floutés constituent un risque de confidentialité OUVERT. Toutes mutations visibles sont exécutées par main.
-**Risques / effets de bord :** Priorité et rejet de rapport (âge, génération, grâce, déjà LOST/supprimé) critiques. Pour le seul cas d’un événement Fast perdu par l’accumulateur FAST_LOST_REPORT/UPDATED, le retard non négatif maîtrise le risque associé à la prolongation du masque. Cette garantie ne couvre pas les masques `LOST` non floutés : ce risque de confidentialité reste OUVERT. Pas de registry partagé mutable.
+**Périmètre :** Fast publie `FastResult`, dataclass frozen/slots avec `ctx`, `snapshot_frame_id`,
+`generation`, `seq`, `updates`, `lost_reports` et `view`. `generation` est le `slow_generation`
+au snapshot; `snapshot_frame_id` identifie ce snapshot. Le worker ne mute plus le registry et
+n’émet aucun événement lifecycle. `main` est l’unique écrivain: rejette les résultats de
+génération inférieure à celle courante (`fast_result_stale_generation_total`), applique les
+updates et rapports, et garde les rapports de perte prioritaires sur les updates du même uid.
+Les rapports s’accumulent jusqu’à leur lecture par `main`; un même résultat rejette une perte
+obsolète. La vidange de l’accumulateur se fait atomiquement sous `_results_lock`.
 
-#### Spécifications bas niveau & invariants (référence d’implémentation) — L5 concurrence et écrivain unique
+**Rapports et états :** seul `bypass_streak_exhausted` produit `lost_report`; `of_streak_expire`
+et `stale_expire` ne sont que des compteurs. Tout rapport reçu compte dans
+`fast_lost_report_total`; les rapports d’une génération ancienne comptent dans
+`fast_lost_report_stale_generation_total`. `main` applique exactement `force_lost`: seuls
+`PENDING` et `CONFIRMED` passent à `LOST`, et `main` émet l’événement `LOST`; tout autre état
+reste inchangé et compte `fast_lost_report_ineligible_state_total`. Une perte prévaut sur
+l’update du même uid (`fast_lost_report_override_total`); option d si ce compteur est élevé en
+run réel. Les updates visant un masque déjà `LOST` sont ignorées et comptées dans
+`fast_update_on_lost_total`. Fast ne confirme ni ne réactive et n’émet aucun événement lifecycle.
+Compteurs d’updates suivis : `fast_tracked_ncc_total`, `fast_tracked_bypass_total`.
 
-- Fast est un proposeur : résultat typé, vue snapshot immuable/détachée (copier notamment `template`; pas de mutation imbriquée par le worker), rapports `fast_lost_report` inclus. `registry` est absent du worker Fast; `main` est l’unique écrivain des masques/registry et applique les résultats selon génération, ordre Slow/Fast et gardes. Conserver la priorité `FAST_LOST_REPORT` dans l’accumulateur jusqu’à lecture main même si un `UPDATED` survient ensuite; un résultat pour un masque purgé est ignoré.
-- Séparer les verrous Fast et Slow : aucun chemin ne garde un verrou d’un worker en attendant l’autre; pas de cycle d’acquisition croisée. Le verrou critique protège uniquement le transfert/snapshot mutable nécessaire et la cohérence des états; aucune I/O, attente, `vcam.send()`, traitement OCR/NCC ni copie lourde d’image sous verrou. Capture publie un slot atomique (frame/id/timestamp), puis les consommateurs travaillent hors verrou sur une référence immuable (`writeable=False`). Vérifier la contention par test concurrent; ne pas optimiser la sémantique des compteurs avant profilage.
-- **RuntimeConfig/P09.** Le chemin de reload `main.py` est désactivé en L1.1, l’appel de secours FastTrackThread est commenté en L1.2, et aucun snapshot de config par cycle n’est publié en L1. En L8.2, lors de la réactivation coordonnée, utiliser le snapshot dans `_build_params`, Tracker/Registry/Associator et Fast pour tout le cycle; quand la version change, reconstruire les objets détenteurs de manière coordonnée avant publication, avec writer unique. Les paramètres « nouveaux masques seulement » ne modifient pas rétroactivement les masques existants. Validation post-agrégation identique au démarrage et au reload réactivé (cf. L1).
+**Snapshot et TS-1 :** `FastMaskView` est frozen; le template est transmis en référence, sans
+copie, avec `writeable=False`. `main` remplace le template au lieu de le modifier en place.
+Le template rafraîchi par Fast reste local au worker (point ouvert). Si aucun Slow n’a encore
+été accepté, `main` saute `apply_fast_detections` et incrémente `fast_apply_no_slow_total`.
+Incrémenter `fast_snapshot_ctx_mismatch_total` si `snapshot_frame_id != ctx.frame_id`.
+Les streaks restent inchangés, notamment `bypass_streak` remis à zéro par
+`reset_from_snapshot`.
+
+**Fichiers :** `threads/fast_track_thread.py`, `main.py`, `tracker/tracker.py`,
+`tracker/registry.py`, `core/mask.py`, `Global_Bug.md`.
+**Validation :** py_compile et contrôle statique; validation de chaque sous-lot par run réel.
+Ne pas modifier l’expiration ARB-16 dans ce sous-lot.
+**Points ouverts :** le template rafraîchi reste local au worker; conserver `FastMaskView.view`
+pour les tests futurs de contenu. Si `fast_lost_report_override_total` est élevé au run réel,
+reconsidérer l’option d (priorité accumulée jusqu’à lecture).
+
+#### Mesure préalable (REVIVE event_frame_id, ring miss)
+
+Mesure diagnostique uniquement; aucun changement de comportement métier. Compteurs et gauge
+utilisent l’API existante `bench.count` / `bench.gauge`; ils sont exposés par `summary()`
+et `print_summary()`.
+
+| Nom                               | Type     | Définition                                                                  |
+| --------------------------------- | -------- | --------------------------------------------------------------------------- |
+| `dump_ring_miss_total`            | compteur | Échec de sélection faute de frame dans le ring.                             |
+| `dump_ring_miss_slow_total`       | compteur | Ring miss causé par un événement Slow selon la règle ci-dessous.            |
+| `dump_ring_miss_other_total`      | compteur | Ring miss ne satisfaisant pas la règle Slow.                                |
+| `revive_slow_total`               | compteur | Événement `REVIVE` dont la source est `slow`.                               |
+| `revive_fast_total`               | compteur | Événement `REVIVE` dont la source est `fast`.                               |
+| `revive_slow_lag_zero_total`      | compteur | `REVIVE` Slow avec `event_frame_id` égal à la frame courante du cycle.      |
+| `revive_slow_lag_unchecked_total` | compteur | `REVIVE` Slow lorsque `main_frame_id` vaut `None`.                          |
+| `slow_result_lag_frames`          | gauge    | Pour tout résultat Slow accepté : `frame_id - slow_result.source_frame_id`. |
+
+Règle de causalité Slow : type d’événement dans `{DETECTED, CREATED, CONFIRMED, REVIVE}`
+et `source == "slow"`; tout autre cas est classé `other` pour les ring miss. Pour REVIVE,
+la source repose sur l’ordre d’appel existant dans `tracker.py` : `mark_matched(source=...)`
+ne met pas lui-même à jour `last_source`; il s’appuie sur l’appel préalable à `apply_detection`. Si
+`read_gauge("main_frame_id")` retourne `None`, `revive_slow_lag_unchecked_total` est compté; en run réel,
+il doit valoir 0, sinon l’alerte `revive_slow_lag_zero_total` n’est pas valide. Sinon, ce compteur compare
+`event_frame_id` au `main_frame_id` courant.
+
+Seuil d’exploitabilité : au moins 5 `revive_slow_total`; en dessous, la mesure n’est pas
+concluante. Un candidat dont `seq` n’est pas supérieur à `last_detect_seq` n’est pas compté :
+ce n’est pas un rejet nonmonotonic/stale L4.1, seulement un résultat ignoré.
+
+#### L5.1b — Échéance ARB-16
+
+Lever la dérogation temporaire documentée pour ARB-16. Le passage en `LOST` utilise
+`expire_at = max(last_slow_frame_ts + lost_after_s, last_fast_frame_ts + fast_lost_after_s)`,
+en omettant le terme Fast si `last_fast_frame_ts is None`. La comparaison se fait sur les
+timestamps de frame, sans horloge murale, au premier `frame_ts >= expire_at`. Cette échéance
+ne gouverne pas la purge d’un masque déjà `LOST`; celle-ci reste fondée sur
+`lost_since_tick_frame_ts + expire_after_lost_s` avec `is_elapsed`.
+**Validation :** tests de frontière et validation par run réel.
+
+#### L5.1c — Contrat A6.2 et TS-1/TS-2; streak Fast
+
+Décider et traiter les sentinelles/fallback de timestamp Fast selon TS-1/TS-2; aucune valeur
+numérique de repli ne remplace `None`, une opération nécessitant un timestamp absent est ignorée
+et comptée par opération. La grâce par masque d’A6.2 est appliquée en L4.2 avec le drain et le
+lifecycle ARB-14, et non anticipée dans ce sous-lot.
+
+Ajouter et valider le correctif des streaks : `bypass_streak` et `of_fail_streak` sont remis à
+zéro par snapshot aujourd’hui; avec `bypass_streak_max=2`, `bypass_streak_exhausted` est donc
+presque impossible à exercer. Préserver les streaks entre snapshots pour permettre à BB5 d’être
+réellement exercé. Ce lot dédié suit L5.1b. Validation par run réel.
+
+### L4.2
+
+**Points :** ARB-14, A6.2, P5-9, P5-1…P5-9, P05.3.6/.9, P05.7.6/.8, P05.7.6a, P05.7.8a.
+**Fichiers :** main.py, tracker/registry.py, tracker/models.py, core/mask.py, bench/bench.py,
+bench/lifecycle.py, bench/frame_dumper.py, bench/jsonl_writer.py.
+**Dépendances :** L4.1, L5.1c, L2.2; event_frame_id final obligatoire; Fast proposeur et main écrivain unique.
+**Checklist visuelle :** grâce par masque A6.2, transitions lifecycle ARB-14, FIFO gardant CREATED+CONFIRMED,
+REMOVED unique avec raisons visibles (motifs définis ici), frame dumper exacte.
+**Tâches :** déclarer/calibrer `unconfirmed_max_slow_gap_s=1.0`, activer C5 et vérifier la cohérence
+du garde-fou des masques non confirmés avec la borne de dérive Fast.
+**Validation :** run réel; vérifier transitions, REMOVED et drain FIFO sans perte silencieuse.
+**Risques :** états de confidentialité et saturation événements; abandon compté, aucune perte silencieuse.
 
 ### L6 — Flou de sûreté au timeout Slow et activation stricte
 
@@ -381,9 +469,9 @@ FrameContext (L2.1b) a été intégré après L2.2 et validé par run réel; sa 
 
 **Fichiers touchés :** `capture_thread.py`, `detect_thread.py`, `fast_track_thread.py`, `main.py`, `frame_dumper.py`, `Global_Bug.md`.
 
-**Décisions finales :** Le contexte contient exactement les trois champs indiqués plus haut et référence le ndarray read-only existant, sans copie supplémentaire. Il est créé dans `_publish`, retourné par `wait_for_frame`, propagé dans `main`, aux entrées Slow (`give_frame`) et Fast (`give_frame_and_views`), ainsi qu’à `tick`; les sorties Slow (L3.1) et Fast (L5.1) restent hors périmètre. Les contrats Tracker/registry et `event_frame_id: int` de L2.2 ne changent pas. Le ring conserve les `FrameContext` sans copie additionnelle; la dataclass est figée et applique les validations fail-fast indiquées. `main` conserve `last_processed_ctx` actualisé à chaque cycle traité. Aucun chemin réel hors cycle (reload, stop, purge) n’émet d’événement aujourd’hui, donc aucun comportement d’émission n’est ajouté. Le dumper lit ID et image depuis le contexte; format et fichiers de sortie inchangés.
+**Décisions finales :** Le contexte contient exactement les trois champs indiqués plus haut et référence le ndarray read-only existant, sans copie supplémentaire. Il est créé dans `_publish`, retourné par `wait_for_frame`, propagé dans `main`, aux entrées Slow (`give_frame`) et Fast (`give_frame_and_views`), ainsi qu’à `tick`; les sorties Slow (L3.1) et Fast (L5.1a) restent hors périmètre. Les contrats Tracker/registry et `event_frame_id: int` de L2.2 ne changent pas. Le ring conserve les `FrameContext` sans copie additionnelle; la dataclass est figée et applique les validations fail-fast indiquées. `main` conserve `last_processed_ctx` actualisé à chaque cycle traité. Aucun chemin réel hors cycle (reload, stop, purge) n’émet d’événement aujourd’hui, donc aucun comportement d’émission n’est ajouté. Le dumper lit ID et image depuis le contexte; format et fichiers de sortie inchangés.
 
-**Hors périmètre :** le défaut Slow où `DetectThread.get_result` ne retournait pas le `frame_id` analysé, tandis que `main.py` lignes ~181–199 attribuait les détections à l’ID/l’image du cycle courant, a été traité en L3.1; les signatures et sorties Slow ont été migrées dans ce lot. Les sorties Fast restent en L5.1. Aucun chemin lifecycle hors cycle n’est inventé ou ajouté.
+**Hors périmètre :** le défaut Slow où `DetectThread.get_result` ne retournait pas le `frame_id` analysé, tandis que `main.py` lignes ~181–199 attribuait les détections à l’ID/l’image du cycle courant, a été traité en L3.1; les signatures et sorties Slow ont été migrées dans ce lot. Les sorties Fast restent en L5.1a. Aucun chemin lifecycle hors cycle n’est inventé ou ajouté.
 
 **Notes de propagation :** propager proprement le type de contexte aux sorties lorsque ces lots seront stabilisés. L’écriture de `frame_ts` dans les fichiers dumper est possible mais relève d’un lot dumper dédié.
 
@@ -443,7 +531,7 @@ Dans `bench/lifecycle.py`, `DetectionRecord.frame_id` devient `source_frame_id`;
 
 **Points :** A4, A6.1, A6.2, A1/P05.3.15 (observation), ARB-15 (Slow vide frais/génération), P05.3.14 et P05.3.11.
 **Fichiers modifiés :** `main.py`, `tracker/models.py`. `bench/bench.py` n’a pas changé : son API existante `count`/`gauge` expose déjà ces mesures; aucun changement de registry n’est requis.
-**Dépendances / prochaine étape :** L1-L3 et résultat Slow de L3.1; L4.1 est livré avant L5.1. Prochain lot : L5.1, puis L4.2. Aucun comportement lifecycle ou expiration nouveau n’est ajouté par L4.1.
+**Dépendances / prochaine étape :** L1-L3 et résultat Slow de L3.1; L4.1 est livré avant L5.1a. Prochain lot : L5.1a, puis L5.1b, L5.1c et L4.2. Aucun comportement lifecycle ou expiration nouveau n’est ajouté par L4.1.
 **Validation par run réel (2026-12-12) :** L4.1 est validé; les compteurs `slow_result_stale_total`, `slow_result_nonmonotonic_total`, `slow_generation` et `a1_*` ont été observés. L’observation A1 n’active pas l’enforcement ni le flou, qui restent différés à L6.1.
 **Risques / effets :** Aucun recours à `perf_counter` pour l’âge métier; une anomalie d’ordre/fraîcheur peut affecter la durée d’application des masques.
 
@@ -452,7 +540,7 @@ Dans `bench/lifecycle.py`, `DetectionRecord.frame_id` devient `source_frame_id`;
 - Âge Slow = `ctx.frame_ts - result.ctx.frame_ts`; rejeter si strictement supérieur à `runtime.tracker.max_slow_age_s` (`max_slow_age_s`).
 - Monotonie comparée à la dernière frame Slow acceptée : `result.ctx.frame_ts <= last_slow_frame_ts` est rejeté; `None` initial accepte.
 - `main` possède `slow_generation` (entier, publié en gauge), incrémenté à chaque Slow accepté/frais, boîtes vides comprises.
-- Aucune nouvelle règle lifecycle ou expiration ; le comportement actuel reste en place jusqu’à L5.1 et L4.2.
+- Aucune nouvelle règle lifecycle ou expiration ; le comportement actuel reste en place jusqu’à L5.1a et L4.2.
 - Slow frais vide n’appelle pas `apply_slow_detections`, ne modifie pas le chemin d’application non vide et ne provoque pas de perte immédiate; il avance seulement la génération et réinitialise l’ancre fraîcheur. Le tick existant reste inchangé.
 - `TrackerConfig.a1_enforce` vaut `False` par défaut et n’est pas utilisé pour modifier le flou. Les sondes A1 sont observation seulement; gel déclenché une seule fois quand l’âge de la dernière Slow acceptée dépasse strictement le seuil, reprise comptée à la première Slow acceptée après ce gel.
 - TS-1 pour timestamp absent reste appliqué par `_skip_missing_frame_ts("apply_slow_detections")`; aucun nouveau compteur n’est introduit.
@@ -472,59 +560,13 @@ Dans `bench/lifecycle.py`, `DetectionRecord.frame_id` devient `source_frame_id`;
 | `a1_freeze_total`                | compteur     | Incrémente une fois au premier dépassement strict de `max_slow_age_s`.        |
 | `a1_resume_total`                | compteur     | Une incrémentation au premier résultat Slow accepté après un gel A1 observé.  |
 
-**Point ouvert L5.1 / TS-1 :** `main.py` conserve le fallback `last_detected_ts = 0.0` (ligne 144 après L4.1) et le passe à `apply_fast_detections` (ligne 251 après insertion des contrôles L4.1) avant tout Slow accepté. Cette sentinelle numérique est contraire à TS-1/TS-2; ne pas la corriger en L4.1, décider et traiter le contrat en L5.1. Le comportement de garde/grâce par masque (A6.2) n’est pas défini par L4.1 et reste à arbitrer en L5.1.
-
-### L5.1
-
-#### Mesure préalable (REVIVE event_frame_id, ring miss)
-
-Mesure diagnostique uniquement; aucun changement de comportement métier. Compteurs et gauge
-utilisent l’API existante `bench.count` / `bench.gauge`; ils sont exposés par `summary()`
-et `print_summary()`.
-
-| Nom                               | Type     | Définition                                                                  |
-| --------------------------------- | -------- | --------------------------------------------------------------------------- |
-| `dump_ring_miss_total`            | compteur | Échec de sélection faute de frame dans le ring.                             |
-| `dump_ring_miss_slow_total`       | compteur | Ring miss causé par un événement Slow selon la règle ci-dessous.            |
-| `dump_ring_miss_other_total`      | compteur | Ring miss ne satisfaisant pas la règle Slow.                                |
-| `revive_slow_total`               | compteur | Événement `REVIVE` dont la source est `slow`.                               |
-| `revive_fast_total`               | compteur | Événement `REVIVE` dont la source est `fast`.                               |
-| `revive_slow_lag_zero_total`      | compteur | `REVIVE` Slow avec `event_frame_id` égal à la frame courante du cycle.      |
-| `revive_slow_lag_unchecked_total` | compteur | `REVIVE` Slow lorsque `main_frame_id` vaut `None`.                          |
-| `slow_result_lag_frames`          | gauge    | Pour tout résultat Slow accepté : `frame_id - slow_result.source_frame_id`. |
-
-Règle de causalité Slow : type d’événement dans `{DETECTED, CREATED, CONFIRMED, REVIVE}`
-et `source == "slow"`; tout autre cas est classé `other` pour les ring miss. Pour REVIVE,
-la source repose sur l’ordre d’appel existant dans `tracker.py` : `mark_matched(source=...)`
-ne met pas lui-même à jour `last_source`; il s’appuie sur l’appel préalable à `apply_detection`. Si
-`read_gauge("main_frame_id")` retourne `None`, `revive_slow_lag_unchecked_total` est compté; en run réel,
-il doit valoir 0, sinon l’alerte `revive_slow_lag_zero_total` n’est pas valide. Sinon, ce compteur compare
-`event_frame_id` au `main_frame_id` courant.
-
-Seuil d’exploitabilité : au moins 5 `revive_slow_total`; en dessous, la mesure n’est pas
-concluante. Un candidat dont `seq` n’est pas supérieur à `last_detect_seq` n’est pas compté :
-ce n’est pas un rejet nonmonotonic/stale L4.1, seulement un résultat ignoré.
-
-**Points :** A10, A7 (Fast proposeur et application par l’écrivain unique), P07, P05.3.3–3.4; levée de la dérogation ARB-16 à l’expiration en `LOST`.
-**Fichiers :** threads/fast_track_thread.py, tracker/registry.py, tracker/tracker.py, core/mask.py, main.py, tracker/models.py, bench/frame_dumper.py.
-**Dépendances :** L4.1 et L3.1; un seul écrivain registry.
-**Checklist visuelle :** Fast propose, main applique; rapport effet au plus une frame plus tard; résultats stale rejetés et visibles en compteurs. Lever la dérogation temporaire à ARB-16 : vérifier qu’un masque passe en `LOST` à la première frame où `frame_ts >= expire_at`, sans horloge murale. La purge `LOST` conserve `is_elapsed` et `lost_since_tick_frame_ts + expire_after_lost_s`.
-**Risques / effets :** Course de snapshot/double application; FAST_LOST_REPORT préserve priorité.
-
-### L4.2
-
-**Points :** ARB-16, ARB-14, P5-9, P5-1…P5-9, P05.3.6/.9, P05.7.6/.8, P05.7.6a, P05.7.8a.
-**Fichiers :** main.py, tracker/registry.py, tracker/models.py, core/mask.py, bench/bench.py, bench/lifecycle.py, bench/frame_dumper.py, bench/jsonl_writer.py.
-**Dépendances :** L4.1, L5.1, L2.2; event_frame_id final obligatoire; Fast proposeur et `main` écrivain unique.
-**Checklist visuelle :** Expiration suit `expire_at`; transitions lifecycle cohérentes avec les rapports Fast déjà appliqués par `main`; FIFO garde CREATED+CONFIRMED; REMOVED unique avec raisons visibles (correspondance des motifs différée à L4.2, point 2.3); frame dumper exacte.
-**Tâches correspondantes :** Déclarer et calibrer `unconfirmed_max_slow_gap_s=1.0`; activer C5 dans `TrackerConfig.__post_init__` avec ARB-14, et tester que le garde-fou lifecycle des masques non confirmés est cohérent avec la borne de dérive Fast.
-**Risques / effets :** États de confidentialité et saturation événements; abandon compté, aucune perte silencieuse.
+**Point ouvert L5.1c / TS-1 :** `main.py` conserve le fallback `last_detected_ts = 0.0` (hérité de L4.1). L5.1a évite désormais `apply_fast_detections` avant le premier Slow accepté; L5.1c remplace le fallback par le contrat TS-1/TS-2 (`None`, aucune valeur numérique de repli). La grâce par masque A6.2 est intégrée en L4.2 avec lifecycle/drain.
 
 ### L6.1
 
 **Points :** A1/P05.3.15.
 **Fichiers :** main.py, threads/send_thread.py, tracker/tracker.py.
-**Dépendances :** L4 complet et L5.1 validés visuellement.
+**Dépendances :** L4 complet et L5.1c validé par run réel.
 **Checklist visuelle :** Gel garde dernière frame floutée; reprise floutée plein écran jusqu’à Slow frais concordant.
 **Risques / effets :** Faux négatif possible si âge/source frame erroné; impact écran entièrement flou.
 
@@ -720,7 +762,7 @@ Application Slow, lifecycle et événements; observation A1. A4, A6.1/A6.2, A1/P
 
 - **A4 — statut : Implémenté (CT-3/L4.1), validé par run réel avec L4.1.** `last_slow_frame_ts` est nullable et L4.1 ne l’avance que sur un résultat Slow accepté.
 - **A6.1 — statut : Implémenté en L4.1, validé par run réel.** `main.py` applique le seuil strict `max_slow_age_s` et `slow_result_stale_total` a été observé; la mesure runtime ne reste pas à faire.
-- **A6.2 — statut : Partiel; contrôles de monotonie L4.1 validés par run réel.** Les résultats rejetés ne modifient pas le tracker. La grâce par masque et les gardes Fast par source ne sont pas définies dans L4.1; elles demeurent à arbitrer/traiter en L5.1.
+- **A6.2 — statut : Partiel; contrôles de monotonie L4.1 validés par run réel.** Les résultats rejetés ne modifient pas le tracker. La grâce par masque est intégrée en L4.2 avec drain/lifecycle; les sentinelles TS-1/TS-2 sont traitées en L5.1c.
 - **A1/P05.3.15 — statut : Partiel (observation L4.1 validée par run réel; enforcement différé à L6.1).** `main.py` publie `a1_frames_since_slow` et compte une seule transition d’observation gel/reprise (`a1_freeze_total`, `a1_resume_total`); `TrackerConfig.a1_enforce=False` est réservé au futur enforcement et n’altère pas le flou. Le voile plein écran et son comportement reprise restent à faire en L6.1.
 - **P05.3.14 — statut : Partiel** (avancement source : en cours; décision source : décidé).
   - **Références de code / preuve source :** threads/capture_thread.py:\_publish, L84–93; threads/detect_thread.py:give_frame/\_worker, L36–60; main.py:main, L126–153 — Le slot latest et la mailbox Slow implémentent le remplacement plutôt que l’accumulation; aucun main_frame_skipped_total ni slow_result_overwritten_total, ni tests de décompte exact.
@@ -735,7 +777,7 @@ Application Slow, lifecycle et événements; observation A1. A4, A6.1/A6.2, A1/P
   - **Références de code / preuve source :** bench/lifecycle.py:LifecycleEvent et bloc **main**, L8–15, 70–73; tracker/registry.py:tick_and_expire/\_evict_one, L115–121, 145–162; bench/frame_dumper.py, L13 — Enum contient encore EXPIRED/EVICTED (7 membres), alors que son bloc **main** affirme qu’il y en a 6 et échoue si exécuté. Pas de REMOVED; frame_dumper commente à tort que LifecycleRecord est une dataclass; suppression/raisons non conformes.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « Événement REMOVED et motifs, six membres LifecycleEvent, assertions/consommateurs » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.
 - **ARB-15 — statut : Avance de génération implémentée en L4.1 et validée par run réel.** Chaque Slow accepté, y compris vide, incrémente `slow_generation`; le lien à l’enforcement A1 n’est pas activé ici et reste différé conformément au plan.
-- **ARB-16 — statut : Non conforme (à livrer en L5.1; dérogation temporaire documentée jusqu’à ce lot).**
+- **ARB-16 — statut : Non conforme (à livrer en L5.1b; dérogation temporaire documentée jusqu’à ce lot).**
   - **Références de code / preuve source :** tracker/registry.py:MaskRegistry.tick_and_expire, L92–120; tracker/models.py:TrackerConfig, L14–20, 52–75 — Expiration historique basée sur une durée depuis last_matched_tick_frame_ts; aucune formule max(last_slow+lost_after, last_fast+fast_lost_after) ni garde PENDING/TENTATIVE.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « Échéance absolue combinée et expiration non confirmés/garde-fou Slow-gap » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.
 - **P05.3.6 — statut : Non conforme** (avancement source : à faire; décision source : décidé).
@@ -749,9 +791,9 @@ Application Slow, lifecycle et événements; observation A1. A4, A6.1/A6.2, A1/P
 - **P5-1…P5-9 — statut : Non conforme** (avancement source : à faire; décision source : décidé).
   - **Références de code / preuve source :** core/mask.py:MaskState/Mask.transition, L14–17, 142–182; tracker/registry.py:MaskRegistry.tick_and_expire, L92–129 — Distinguer l’absence TENTATIVE/fast_suspect, transition générique Slow/Fast, confirmation/réactivation et TTL; les états et motifs REMOVED de la table normative ne sont pas codés.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « Règles complètes de transitions et de confidentialité » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.
-- **ARB-15/ARB-16 — statut : ARB-15 livré en L4.1 et validé par run réel; ARB-16 reste à livrer en L5.1, détails de purge en L4.2.**
+- **ARB-15/ARB-16 — statut : ARB-15 livré en L4.1 et validé par run réel; ARB-16 reste à livrer en L5.1b; purge en L4.2.**
   - **Références de code / preuve source :** main.py:main, L162–198; tracker/registry.py:MaskRegistry.tick_and_expire, L92–120 — La génération globale `slow_generation` est livrée en L4.1; le rejet Fast obsolète et le calcul `expire_at` à partir des timestamps Slow/Fast restent à livrer.
-  - **Validation source / action de vérification :** Run réel L4.1 du 2026-12-12 : résultat Slow vide et compteurs associés observés. Vérification de l’échéance combinée réservée à L5.1; détails de purge en L4.2.
+  - **Validation source / action de vérification :** Run réel L4.1 du 2026-12-12 : résultat Slow vide et compteurs associés observés. Vérification de l’échéance combinée réservée à L5.1b; détails de purge en L4.2.
 - **P05.7.6a — statut : Non conforme** (avancement source : à faire; décision source : décidé).
   - **Références de code / preuve source :** main.py:main, L233–237; bench/bench.py:snapshot_events/last_events, L424–430, 461–467 — Dumper lit last_events séparément, puis push_events draine le snapshot JSONL; ce ne sont pas les mêmes copies atomiquement drainées et l’ordre d’appel peut séparer ou écraser.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « Fan-out atomique vers même lot events, JSONL et dumper » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.
@@ -764,8 +806,8 @@ Application Slow, lifecycle et événements; observation A1. A4, A6.1/A6.2, A1/P
 Fast proposeur, application exclusivement par main et snapshot isolé; fusion des tâches Fast proposeur, application par `main` et snapshot isolé, ainsi que P07 et P05.3.3–3.4. Pas de mutation registry par worker.
 
 - **A10 — statut : Non conforme** (avancement source : à faire; décision source : décidé).
-  - **Références de code / preuve source :** main.py:main, L160–198; threads/fast_track_thread.py:get_results/\_worker, L140–142, 175–225, 422–425; tracker/tracker.py:apply_fast_detections, L112–161 — Main bloque Fast lorsque Slow_updated (if fast_enabled and not slow_updated); un Slow vide n’est pas appliqué (slow_updated and new_plates). La génération globale `slow_generation` est livrée en L4.1; sa transmission avec les résultats Fast et le rejet des générations anciennes restent à livrer en L5.1.
-  - **Validation source / action de vérification :** Vérification ciblée L5.1 à effectuer : ordre Slow→Fast à chaque tour, propagation de `slow_generation` aux résultats Fast et rejet des générations anciennes; l’existence de la génération globale est validée avec L4.1.
+  - **Références de code / preuve source :** main.py:main, L160–198; threads/fast_track_thread.py:get_results/\_worker, L140–142, 175–225, 422–425; tracker/tracker.py:apply_fast_detections, L112–161 — Main bloque Fast lorsque Slow_updated (if fast_enabled and not slow_updated); un Slow vide n’est pas appliqué (slow_updated and new_plates). La génération globale `slow_generation` est livrée en L4.1; sa transmission avec les résultats Fast et le rejet des générations anciennes restent à livrer en L5.1a.
+  - **Validation source / action de vérification :** Vérification ciblée L5.1a à effectuer : ordre Slow→Fast à chaque tour, propagation de `slow_generation` aux résultats Fast et rejet des générations anciennes; l’existence de la génération globale est validée avec L4.1.
 - **A7 — statut : Non conforme** (avancement source : à faire; décision source : décidé).
   - **Références de code / preuve source :** threads/fast_track_thread.py:FastTrackThread.**init**/\_worker, L50–53, 350–359; tracker/registry.py:force_lost, L131–142; main.py:main, L181–195 — Fast reçoit registry et appelle directement force_lost; aucun payload fast_lost_report transmis au main ni gardes/reasons A7.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « fast_lost_report transmis/appliqué par main, gardes de grâce/âge/génération » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.

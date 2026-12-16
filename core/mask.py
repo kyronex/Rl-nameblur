@@ -31,7 +31,7 @@ class MaskKinematics:
     vy_f:         float = 0.0
     last_fast_frame_ts: Optional[float] = None
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class FastMaskView:
     """
     Évolution du contrat fast :
@@ -211,12 +211,17 @@ class Mask:
         """
         Émet un snapshot immuable pour le thread fast tracker.
         """
+        # Share the template array without copying; Fast treats it as immutable
+        # and replaces its worker-local FastMaskView when refreshing a template.
+        template = self.template
+        if template is not None and template.flags.writeable:
+            template.flags.writeable = False
         return FastMaskView(
             uid=self.uid,
             last_detected_frame_id=self.last_detected_frame_id,
             created_frame_id=self.created_frame_id,
             rect=self.rect,
-            template=self.template,
+            template=template,
             template_capture_frame_ts=self.template_capture_frame_ts,
             last_detected_frame_ts=self.last_detected_frame_ts,
             vx=self.vx,

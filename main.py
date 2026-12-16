@@ -107,7 +107,7 @@ def main(hooks=None):
     fast_enabled = cfg.get("detect.fast.enabled", True)
     fast_tracker = None
     if fast_enabled:
-        fast_tracker = FastTrackThread(registry=tracker.registry)
+        fast_tracker = FastTrackThread()
         fast_tracker.start()
 
     bank = Bank()
@@ -186,7 +186,7 @@ def main(hooks=None):
                             snapshot = [m for m in tracker.all_masks() if m.state == MaskState.CONFIRMED or m.state == MaskState.PENDING]
                             if snapshot:
                                 views = [m.to_fast_view() for m in snapshot]
-                                fast_tracker.give_frame_and_views(ctx, views)
+                                fast_tracker.give_frame_and_views(ctx, views, slow_generation)
                     updated_uids = set()
                     # ── 3. Slow detect ──
                     with bench.timer("main_slow_poll_ms"):
@@ -238,19 +238,51 @@ def main(hooks=None):
                     # ── 3b. Fast track ──
                     if fast_enabled and not slow_updated:
                         with bench.timer("main_fast_poll_ms"):
-                            fast_version, fast_results, fast_ts = fast_tracker.get_results()
-                        if fast_version > last_fast_version:
-                            last_fast_version = fast_version
-                            fast_views = [t[5] for t in fast_results]
-                            uid_to_rect = {
-                                uid: (pad_rect(*new_rect, SCREEN_WIDTH, SCREEN_HEIGHT), vx_f, vy_f)
-                                for uid, new_rect, _score, vx_f, vy_f, _view in fast_results
-                                if new_rect is not None
-                            }
-                            if uid_to_rect:
-                                uid_to_event_frame_id = {view.uid: view.last_detected_frame_id for view in fast_views}
-                                matched = tracker.apply_fast_detections(frame, uid_to_rect, fast_ts, last_detected_ts, uid_to_event_frame_id)
-                                updated_uids |= matched
+                            fast_result = fast_tracker.get_result()
+                        if fast_result is not None:
+                            if fast_result.snapshot_frame_id != fast_result.ctx.frame_id:
+                                bench.count("fast_snapshot_ctx_mismatch_total")
+                            reports = fast_result.lost_reports
+                            bench.count("fast_lost_report_total", len(reports))
+                            current_reports = []
+                            for report in reports:
+                                uid, reason, report_ts, report_frame_id, report_generation = report
+                                if report_generation < slow_generation:
+                                    bench.count("fast_lost_report_stale_generation_total")
+                                else:
+                                    current_reports.append(report)
+                            if fast_result.generation < slow_generation:
+                                bench.count("fast_result_stale_generation_total")
+                            else:
+                                lost_uids = {report[0] for report in current_reports}
+                                uid_to_rect = {
+                                    uid: (pad_rect(*new_rect, SCREEN_WIDTH, SCREEN_HEIGHT), vx_f, vy_f)
+                                    for uid, new_rect, _score, vx_f, vy_f, _view in fast_result.updates
+                                    if new_rect is not None and uid not in lost_uids
+                                }
+                                overridden = sum(1 for uid, *_ in fast_result.updates if uid in lost_uids)
+                                if overridden:
+                                    bench.count("fast_lost_report_override_total", overridden)
+                                if current_reports:
+                                    for uid, reason, report_ts, report_frame_id, _generation in current_reports:
+                                        mask = tracker.registry.get(uid)
+                                        if mask is not None and mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
+                                            tracker.registry.force_lost(
+                                                uid, report_ts, event_frame_id=report_frame_id, reason=reason
+                                            )
+                                        else:
+                                            bench.count("fast_lost_report_ineligible_state_total")
+                                fast_views = [t[5] for t in fast_result.updates]
+                                if last_accepted_slow_frame_id is None:
+                                    bench.count("fast_apply_no_slow_total")
+                                elif uid_to_rect:
+                                    uid_to_event_frame_id = {view.uid: view.last_detected_frame_id for view in fast_views}
+                                    matched = tracker.apply_fast_detections(
+                                        fast_result.ctx.frame, uid_to_rect,
+                                        fast_result.ctx.frame_ts, last_detected_ts,
+                                        uid_to_event_frame_id,
+                                    )
+                                    updated_uids |= matched
                     # ── 4. Tick (predict + TTL + purge) ──
                     with bench.timer("main_predict_ms"):
                         confirmed_masks = tracker.tick(ctx.frame_ts, ctx.frame_id, updated_uids, ctx.frame_ts)

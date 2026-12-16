@@ -132,6 +132,9 @@ class Tracker:
                 mask = self.registry.get(uid)
                 if mask is None:
                     continue  # mask purgé entre-temps côté slow
+                if mask.state == MaskState.LOST:
+                    bench.count("fast_update_on_lost_total")
+                    continue
                 event_frame_id = uid_to_event_frame_id[uid]
                 # ── Garde-fou drift : fast ne peut prolonger qu'un mask
                 # confirmé récemment par le slow ──
@@ -155,7 +158,6 @@ class Tracker:
                 clamped_rect = (x, y, w, h)
                 # Pipeline de mutation strictement aligné sur la branche `matched` de apply_detections (source="fast" → skip phash, pas de template/scores)
                 apply_detection(mask, clamped_rect, fast_ts, "fast", self.cfg, vx_f=vx_f, vy_f=vy_f, negative_dt_counter=self.negative_dt_counter)
-                bench.emit_lifecycle(LifecycleEvent.DETECTED, mask, event_frame_id=event_frame_id, reason="fast_detections")
                 self.registry.mark_matched(mask.uid, ts=fast_ts, event_frame_id=event_frame_id, detected_frame_ts=detected_frame_ts, source="fast")
                 matched_uids.add(mask.uid)
             if drift_skipped:

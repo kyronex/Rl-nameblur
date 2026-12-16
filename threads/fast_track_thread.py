@@ -15,7 +15,6 @@ from detection.detect import ncc_match
 from core.optical_flow import of_track
 from threads.fast_track_config import FastTrackConfig
 from bench import bench
-from bench.lifecycle import LifecycleEvent
 
 log = logging.getLogger("threads.fast_track_thread")
 
@@ -23,23 +22,17 @@ OF_FAIL_STREAK_STALE = 5
 OF_EXTRAP_MAX_STREAK = 3
 OF_EXTRAP_MAX_V_PX_PER_S = 2000.0
 
-class _FastLifecyclePayload:
-    """
-    Thin wrapper around a FastMaskView so bench.emit_lifecycle() can read
-    all required attributes plus the per-source counters (cumul=0 for fast).
+@dataclass(frozen=True, slots=True)
+class FastResult:
+    """Immutable proposal produced by Fast for the main-thread writer."""
+    ctx: FrameContext
+    snapshot_frame_id: int
+    generation: int
+    seq: int
+    updates: tuple
+    lost_reports: tuple
+    view: tuple
 
-    LifecycleEvent values: CREATED, CONFIRMED, LOST, REVIVE, EXPIRED, EVICTED
-    """
-    def __init__(self, view: FastMaskView, event_frame_id: int, source: str = "fast"):
-        self.uid                = view.uid
-        self.state              = view.state
-        self.rect               = view.rect
-        self.confidence         = view.confidence
-        self.created_frame_id   = view.created_frame_id
-        self.event_frame_id     = event_frame_id
-        self.total_matches_cumul = 0   # fast thread doesn't track cumul
-        self.frames_matched     = 0    # fast thread doesn't track per-frame
-        self.last_source             = source
 
 class FastTrackThread:
     """
@@ -48,26 +41,27 @@ class FastTrackThread:
     F1 : le worker est piloté par Event — traite uniquement quand une nouvelle frame est déposée.
     """
 
-    def __init__(self, config: Optional[FastTrackConfig] = None, registry=None):
+    def __init__(self, config: Optional[FastTrackConfig] = None):
         self.cfg = config or FastTrackConfig()
-        self.registry = registry
         self._cfg_lock = threading.Lock()
         self._cfg_version = _global_cfg.version
         # Frame courante (input)
         self._latest_ctx: Optional[FrameContext] = None
         self._latest_views: List[FastMaskView] = []
+        self._latest_generation = 0
         self._frame_lock = threading.Lock()
 
         self._new_frame_event = threading.Event()
 
         # Résultats (output)
-        self._results = []
-        self._results_ts = 0.0
-        self._result_version = 0
+        self._result: Optional[FastResult] = None
+        self._result_seq = 0
+        self._pending_lost_reports = []
         self._results_lock = threading.Lock()
         # État interne worker
         self._prev_gray = None
         self._last_known = {} # {uid: {"rect": rect, "stale": int, "ts": float, "vx_f": float, "vy_f": float}}
+        self._templates = {}  # worker-local {uid: (read-only/replacement template, capture_ts)}
         self._last_processed_ts = -1.0
         # Lifecycle
         self._running = False
@@ -107,10 +101,11 @@ class FastTrackThread:
 
     # ──────────── Interface ────────────
 
-    def give_frame_and_views(self, ctx: FrameContext, views: List[FastMaskView]):
+    def give_frame_and_views(self, ctx: FrameContext, views: List[FastMaskView], generation: int):
         with self._frame_lock:
             self._latest_ctx = ctx
             self._latest_views = list(views)
+            self._latest_generation = generation
         bench.count("F_frame_deposited_total")
         # A5-1 + R2-B: reset_from_snapshot called BEFORE worker triggers
         self.reset_from_snapshot(views)
@@ -118,6 +113,7 @@ class FastTrackThread:
 
     def reset_from_snapshot(self, views: List[FastMaskView]):
         for v in views:
+            self._templates.setdefault(v.uid, (v.template, v.template_capture_frame_ts))
             self._last_known[v.uid] = {
                 "rect": v.rect,
                 "stale": 0,
@@ -132,10 +128,41 @@ class FastTrackThread:
         for uid in list(self._last_known.keys()):
             if uid not in snapshot_ids:
                 del self._last_known[uid]
+        for uid in list(self._templates.keys()):
+            if uid not in snapshot_ids:
+                del self._templates[uid]
 
-    def get_results(self):
+    def get_result(self) -> Optional[FastResult]:
+        """Return the latest proposal and atomically drain accumulated losses."""
         with self._results_lock:
-            return self._result_version, list(self._results), self._results_ts
+            if self._result is None:
+                return None
+            result = replace(self._result, lost_reports=tuple(self._pending_lost_reports))
+            self._pending_lost_reports.clear()
+            self._result = None
+            return result
+
+    def _publish(self, ctx: FrameContext, generation: int, updates: tuple,
+                 lost_reports: tuple, view: tuple) -> None:
+        with self._results_lock:
+            retained_reports = []
+            for report in self._pending_lost_reports:
+                if report[4] < generation:
+                    bench.count("fast_lost_report_stale_generation_total")
+                else:
+                    retained_reports.append(report)
+            self._pending_lost_reports = retained_reports
+            for report in lost_reports:
+                if report[4] < generation:
+                    bench.count("fast_lost_report_stale_generation_total")
+                else:
+                    self._pending_lost_reports.append(report)
+            self._result_seq += 1
+            self._result = FastResult(
+                ctx=ctx, snapshot_frame_id=ctx.frame_id, generation=generation,
+                seq=self._result_seq, updates=updates,
+                lost_reports=tuple(self._pending_lost_reports), view=view,
+            )
 
     # ──────────── NCC sur ROI ────────────
     def _adaptive_margin(self, mask: FastMaskView, now: float, snap: FastTrackConfig) -> int:
@@ -188,7 +215,8 @@ class FastTrackThread:
                 # ── 1. Récupérer frame + views ──
                 with self._frame_lock:
                     ctx = self._latest_ctx
-                    views = self._latest_views
+                    views = list(self._latest_views)
+                    generation = self._latest_generation
                 if ctx is None or not views:
                     self._prev_gray = None
                     continue
@@ -210,17 +238,16 @@ class FastTrackThread:
                     # ── 3. Pas de prev_gray → init ──
                     if self._prev_gray is None:
                         self._prev_gray = curr_gray
-                        results = []
+                        updates = []
                         for v in views:
                             self._last_known[v.uid] = {"rect": v.rect, "stale": 0, "ts": frame_ts}
-                            results.append((v.uid, v.rect, 1.0, 0.0, 0.0,replace(v, current_rect=v.rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id)))
-                        with self._results_lock:
-                            self._results = results
-                            self._results_ts = frame_ts
-                            self._result_version += 1
+                            updates.append((v.uid, v.rect, 1.0, 0.0, 0.0,
+                                            replace(v, current_rect=v.rect, confidence=1.0, last_source="fast", last_detected_frame_id=frame_id)))
+                        self._publish(ctx, generation, tuple(updates), (), tuple(views))
                         continue
                     # ── 4. Tracking par view ──
                     results = []
+                    lost_reports = []
                     active_ids = set()
                     max_stale = snap.max_stale_frames
                     # Stockage temporaire pour séparer phases OF / NCC dans les sondes
@@ -228,6 +255,11 @@ class FastTrackThread:
                     # ── 4a. Phase OF (toutes les views) ──
                     with bench.timer("fast_of_total_ms"):
                         for v in views:
+                            local_template, local_template_ts = self._templates.get(
+                                v.uid, (v.template, v.template_capture_frame_ts)
+                            )
+                            v = replace(v, template=local_template,
+                                        template_capture_frame_ts=local_template_ts)
                             bench.count("F_mask_of_processed_total")
                             active_ids.add(v.uid)
                             if v.uid not in self._last_known:
@@ -275,7 +307,7 @@ class FastTrackThread:
                             if last_state.get("of_fail_streak", 0) >= OF_FAIL_STREAK_STALE:
                                 last_state["stale"] += 1
                                 if last_state["stale"] > max_stale:
-                                    bench.emit_lifecycle(LifecycleEvent.LOST, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="of_streak_expire")
+                                    bench.count("fast_of_streak_expire_total")
                                 else:
                                     bench.count("F_of_streak_skip_total")
                                     bench.note("F_of_streak_skip_uid", v.uid)
@@ -333,16 +365,15 @@ class FastTrackThread:
                                         tx1 = min(tx + tw, snap.screen_w)
                                         ty1 = min(ty + th, snap.screen_h)
                                         if tx1 > tx0 and ty1 > ty0:
-                                            v.template = curr_gray[ty0:ty1, tx0:tx1].copy()
-                                            v.template_capture_frame_ts = frame_ts
+                                            local_template = curr_gray[ty0:ty1, tx0:tx1].copy()
+                                            self._templates[v.uid] = (local_template, frame_ts)
+                                            v = replace(v, template=local_template, template_capture_frame_ts=frame_ts)
                                 last_state["rect"] = ncc_rect
                                 last_state["stale"] = 0
                                 last_state["bypass_streak"] = 0
                                 last_state["ts"]   = frame_ts
                                 results.append((v.uid, ncc_rect, score,last_state.get("vx_f", 0.0),last_state.get("vy_f", 0.0),replace(v, current_rect=ncc_rect, confidence=score,last_source="fast",last_detected_frame_id=frame_id)))
-                                v.current_rect = ncc_rect
-                                # ── Lifecycle: NCC a confirmé le mask (source=fast) ──
-                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="ncc_fast")
+                                bench.count("fast_tracked_ncc_total")
                             elif ncc_bypassed:
                                 last_state["bypass_streak"] = last_state.get("bypass_streak", 0) + 1
                                 bench.count("F_bypass_consecutive_total")
@@ -350,8 +381,7 @@ class FastTrackThread:
                                 plop = last_state["bypass_streak"]
                                 #log.info(f"last_state[bypass_streak]={plop} snap.bypass_streak_max={snap.bypass_streak_max}")
                                 if last_state["bypass_streak"] >= snap.bypass_streak_max:
-                                    if self.registry is not None:
-                                        self.registry.force_lost(v.uid, frame_ts, event_frame_id=frame_id, reason="bypass_streak_exhausted")
+                                    lost_reports.append((v.uid, "bypass_streak_exhausted", frame_ts, frame_id, generation))
                                     bench.count("F_bypass_forced_lost_total")
                                     continue
                                 # PATCH 4 : chemin bypass — propagation vitesse OF
@@ -361,8 +391,7 @@ class FastTrackThread:
                                 last_state["stale"] = 0
                                 last_state["ts"]    = frame_ts
                                 results.append((v.uid, candidate_rect, 1.0,last_state.get("vx_f", 0.0), last_state.get("vy_f", 0.0),replace(v, current_rect=candidate_rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id)))
-                                v.current_rect = candidate_rect
-                                bench.emit_lifecycle(LifecycleEvent.CONFIRMED, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="of_bypass")
+                                bench.count("fast_tracked_bypass_total")
                             else:
                                 if (v.template is not None and v.template_capture_frame_ts > 0
                                         and of_succeeded and last_state.get("of_fail_streak", 0) == 0):
@@ -373,12 +402,12 @@ class FastTrackThread:
                                         fx1 = min(fx + fw, snap.screen_w)
                                         fy1 = min(fy + fh, snap.screen_h)
                                         if fx1 > fx0 and fy1 > fy0:
-                                            v.template = curr_gray[fy0:fy1, fx0:fx1].copy()
-                                            v.template_capture_frame_ts = frame_ts
+                                            local_template = curr_gray[fy0:fy1, fx0:fx1].copy()
+                                            self._templates[v.uid] = (local_template, frame_ts)
+                                            v = replace(v, template=local_template, template_capture_frame_ts=frame_ts)
                                 last_state["stale"] += 1
                                 if last_state["stale"] > max_stale:
-                                    # ── Lifecycle: mask expiré en stale (source=fast) ──
-                                    bench.emit_lifecycle(LifecycleEvent.LOST, _FastLifecyclePayload(v, event_frame_id=frame_id, source="fast"), event_frame_id=frame_id, reason="stale_expire")
+                                    bench.count("fast_stale_expire_total")
                                 else:
                                     bench.count("F_ncc_stale_skipped_total")
                                     bench.note("F_ncc_stale_skip_uid", v.uid)
@@ -405,8 +434,9 @@ class FastTrackThread:
                                         fx1 = min(_cx + _cw, snap.screen_w)
                                         fy1 = min(_cy + _ch, snap.screen_h)
                                         if fx1 > fx0 and fy1 > fy0:
-                                            v.template = curr_gray[fy0:fy1, fx0:fx1].copy()
-                                            v.template_capture_frame_ts = frame_ts
+                                            local_template = curr_gray[fy0:fy1, fx0:fx1].copy()
+                                            self._templates[v.uid] = (local_template, frame_ts)
+                                            v = replace(v, template=local_template, template_capture_frame_ts=frame_ts)
                                             bench.count("F_ncc_drift_resync_total")
                     # ── 5. Purger masques disparus ──
                     with bench.timer("fast_publish_ms"):
@@ -416,10 +446,7 @@ class FastTrackThread:
                         # ── 6. Mémoriser frame courante ──
                         self._prev_gray = curr_gray
                         # ── 7. Publier ──
-                        with self._results_lock:
-                            self._results = results
-                            self._results_ts = frame_ts
-                            self._result_version += 1
+                        self._publish(ctx, generation, tuple(results), tuple(lost_reports), tuple(views))
 
             except Exception as e:
                 log.exception(f"[FastTrackThread] Erreur dans le worker: {e}")

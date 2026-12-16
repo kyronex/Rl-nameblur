@@ -97,9 +97,20 @@ class MaskRegistry:
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
                 return
             _frame_ts = detected_frame_ts
-            mask.transition("matched", ts, detected_frame_ts=_frame_ts, event_frame_id=event_frame_id)
-            if source == "slow":
-                mask.last_slow_frame_ts = ts
+            if source == "fast":
+                # Fast updates geometry/recency only: lifecycle and confirmation
+                # remain Slow-only (A7/A10).
+                bench.count("mask_transition_matched_total")
+                mask.frames_matched += 1
+                mask.total_matches_cumul += 1
+                mask.last_matched_tick_frame_ts = ts
+                mask.last_seen_detect_frame_ts = _frame_ts
+                mask.lost_since_tick_frame_ts = None
+                mask.lost_since_detect_frame_ts = None
+            else:
+                mask.transition("matched", ts, detected_frame_ts=_frame_ts, event_frame_id=event_frame_id)
+                if source == "slow":
+                    mask.last_slow_frame_ts = ts
 
     # ── expiration ────────────────────────────────────────
     def tick_and_expire(self,ts: float,event_frame_id: int,updated_uids: set = None,detected_frame_ts: float = None) -> List[Mask]:
