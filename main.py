@@ -16,6 +16,7 @@ if cfg.get("debug.bench.enabled", False):
 
 import sys
 import time
+from typing import Optional
 from datetime import datetime
 import numpy as np
 import pyvirtualcam
@@ -146,7 +147,7 @@ def main(hooks=None):
             fps_frame_count       = 0
             loop_count            = 0
             timeout_count         = 0
-            last_detected_ts = 0.0
+            last_detected_ts: Optional[float] = None
 
             while True:
                 # ── 1. Attente d'un nouveau contexte de frame ──
@@ -297,12 +298,15 @@ def main(hooks=None):
                                     bench.count("fast_apply_no_slow_total")
                                 else:
                                     uid_to_event_frame_id = {view.uid: view.last_detected_frame_id for view in fast_views}
-                                    matched = tracker.apply_fast_detections(
-                                        fast_result.ctx.frame, uid_to_rect,
-                                        fast_result.ctx.frame_ts, last_detected_ts,
-                                        uid_to_event_frame_id, uid_to_kind, accepted_fast_uids,
-                                    )
-                                    updated_uids |= matched
+                                    if last_detected_ts is None:
+                                        bench.count("fast_apply_missing_last_detected_ts_total")
+                                    else:
+                                        matched = tracker.apply_fast_detections(
+                                            fast_result.ctx.frame, uid_to_rect,
+                                            fast_result.ctx.frame_ts, last_detected_ts,
+                                            uid_to_event_frame_id, uid_to_kind, accepted_fast_uids,
+                                        )
+                                        updated_uids |= matched
                     for mask in tracker.all_masks():
                         if (mask.state == MaskState.TENTATIVE and mask.fast_suspect
                                 and mask.fast_suspect_since_frame_ts is not None

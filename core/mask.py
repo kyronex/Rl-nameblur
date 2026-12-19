@@ -42,19 +42,22 @@ class FastMaskView:
     """
     uid:              int
     rect:             tuple
-    template:         np.ndarray
+    template:         Optional[np.ndarray]
     last_detected_frame_ts: float
+    last_matched_tick_frame_ts: float
+    last_seen_detect_frame_ts: float
     vx:               float
     vy:               float
     vw:               float
     vh:               float
     state:            MaskState
     confidence:       float
+    created_frame_ts: float
     created_frame_id:           int            = -1
     last_detected_frame_id: int            = -1
     fast_kin:  Optional[MaskKinematics] = None
     current_rect: Optional[tuple] = None
-    template_capture_frame_ts: float         = 0.0
+    template_capture_frame_ts: Optional[float] = None
     signature:          Optional[dict] = None
     fast_match_streak: int = 0
     fast_miss_streak: int = 0
@@ -66,7 +69,6 @@ class FastMaskView:
     last_source:         str            = _UNSPECIFIED_SOURCE
     total_matches_cumul: int            = 0
     frames_matched:      int            = 0
-    created_frame_ts:          float          = 0.0
     lost_since_tick_frame_ts:       Optional[float] = None
     scores:              dict           = field(default_factory=dict)
     hash_history:        list           = field(default_factory=list)
@@ -101,6 +103,9 @@ class Mask:
     rect:               tuple   # (x, y, w, h)
     last_detected_rect: tuple
     last_detected_frame_ts:   float
+    last_matched_tick_frame_ts: float
+    created_frame_ts: float
+    last_seen_detect_frame_ts: float
     created_frame_id:           int            = -1
     last_detected_frame_id: int            = -1
     last_slow_frame_ts:       Optional[float] = None
@@ -115,7 +120,7 @@ class Mask:
     # --- Cinématique fast ---
     confidence:         float          = 0.0
     template:           Optional[np.ndarray] = None
-    template_capture_frame_ts: float         = 0.0
+    template_capture_frame_ts: Optional[float] = None
     signature:          Optional[dict] = None
     fast_match_streak: int = 0
     fast_miss_streak: int = 0
@@ -130,12 +135,9 @@ class Mask:
     total_matches_cumul: int           = 0
 
     # --- Cycle de vie : timestamps
-    last_matched_tick_frame_ts:       float          = 0.0
     lost_since_tick_frame_ts:      Optional[float]= None
-    created_frame_ts:         float          = 0.0
 
     # --- Cycle de vie : timestamps capture (latences: mask_revive_latency_ms, mask_confirm_latency_ms) ---
-    last_seen_detect_frame_ts:       float          = 0.0
     lost_since_detect_frame_ts:      Optional[float]= None
 
     confirm_after:      int            = field(default=1, repr=False)
@@ -260,6 +262,8 @@ class Mask:
             template=template,
             template_capture_frame_ts=self.template_capture_frame_ts,
             last_detected_frame_ts=self.last_detected_frame_ts,
+            last_matched_tick_frame_ts=self.last_matched_tick_frame_ts,
+            last_seen_detect_frame_ts=self.last_seen_detect_frame_ts,
             vx=self.vx,
             vy=self.vy,
             vw=self.vw,

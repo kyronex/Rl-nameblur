@@ -106,25 +106,40 @@ class FastTrackThread:
             self._latest_ctx = ctx
             self._latest_views = list(views)
             self._latest_generation = generation
-        bench.count("F_frame_deposited_total")
+        bench.count("fast_frame_deposited_total")
         # A5-1 + R2-B: reset_from_snapshot called BEFORE worker triggers
         self.reset_from_snapshot(views)
         self._new_frame_event.set()
 
     def reset_from_snapshot(self, views: List[FastMaskView]):
+        snapshot_ids = {v.uid for v in views}
         for v in views:
             self._templates.setdefault(v.uid, (v.template, v.template_capture_frame_ts))
-            self._last_known[v.uid] = {
+            if self._latest_ctx is None:
+                bench.count("fast_snapshot_reset_missing_ctx_total")
+                continue
+            last_state = self._last_known.get(v.uid)
+            slow_updated = (last_state is not None and
+                            last_state.get("slow_detected_ts") != v.last_detected_frame_ts)
+            if last_state is None:
+                last_state = {
+                    "stale": 0,
+                    "of_fail_streak": 0,
+                    "bypass_streak": 0,
+                }
+                self._last_known[v.uid] = last_state
+            elif slow_updated:
+                last_state["stale"] = 0
+                last_state["of_fail_streak"] = 0
+                last_state["bypass_streak"] = 0
+            last_state.update({
                 "rect": v.rect,
-                "stale": 0,
-                "of_fail_streak": 0,
-                "bypass_streak": 0,
-                "ts": self._latest_ctx.frame_ts if self._latest_ctx is not None else time.perf_counter(),
+                "ts": self._latest_ctx.frame_ts,
+                "slow_detected_ts": v.last_detected_frame_ts,
                 "vx_f": v.vx_f if v.fast_kin is not None else 0.0,
                 "vy_f": v.vy_f if v.fast_kin is not None else 0.0,
-            }
+            })
         # Purge uids no longer in the slow snapshot
-        snapshot_ids = {v.uid for v in views}
         for uid in list(self._last_known.keys()):
             if uid not in snapshot_ids:
                 del self._last_known[uid]
@@ -210,8 +225,8 @@ class FastTrackThread:
                 # self.maybe_reload()  # Reload coordonné reporté à L8.2 (Global_Bug.md).
                 with self._cfg_lock:
                     snap = self.cfg
-                bench.gauge("F_snap._ncc_v_gate", snap.ncc_v_gate)
-                bench.gauge("F_snap._ncc_refresh_gate", snap.ncc_refresh_gate)
+                bench.gauge("fast_snap._ncc_v_gate", snap.ncc_v_gate)
+                bench.gauge("fast_snap._ncc_refresh_gate", snap.ncc_refresh_gate)
                 # ── 1. Récupérer frame + views ──
                 with self._frame_lock:
                     ctx = self._latest_ctx
@@ -224,12 +239,12 @@ class FastTrackThread:
                 frame_ts = ctx.frame_ts
                 frame_id = ctx.frame_id
                 if frame_ts <= self._last_processed_ts:
-                    bench.count("F_frame_dropped_dedup_total")
+                    bench.count("fast_frame_dropped_dedup_total")
                     continue
                 self._last_processed_ts = frame_ts
                 # Lag = délai entre dépôt de la frame et début effectif du traitement.
                 lag_ms = (time.perf_counter() - frame_ts) * 1000.0
-                bench.probe("F_wakeup_lag_ms", lag_ms)
+                bench.probe("fast_wakeup_lag_ms", lag_ms)
                 # ── Tick complet ──
                 with bench.timer("fast_tick_ms"):
                     # ── 2. Convertir en gris ──
@@ -240,7 +255,11 @@ class FastTrackThread:
                         self._prev_gray = curr_gray
                         updates = []
                         for v in views:
-                            self._last_known[v.uid] = {"rect": v.rect, "stale": 0, "ts": frame_ts}
+                            last_state = self._last_known.setdefault(v.uid, {
+                                "stale": 0, "of_fail_streak": 0, "bypass_streak": 0,
+                            })
+                            last_state.update({"rect": v.rect, "ts": frame_ts,
+                                               "slow_detected_ts": v.last_detected_frame_ts})
                             updates.append((v.uid, v.rect, 1.0, 0.0, 0.0,
                                             replace(v, current_rect=v.rect, confidence=1.0, last_source="fast", last_detected_frame_id=frame_id,fast_update_kind="bypass")))
                         self._publish(ctx, generation, tuple(updates), (), tuple(views))
@@ -260,7 +279,7 @@ class FastTrackThread:
                             )
                             v = replace(v, template=local_template,
                                         template_capture_frame_ts=local_template_ts)
-                            bench.count("F_mask_of_processed_total")
+                            bench.count("fast_mask_of_processed_total")
                             active_ids.add(v.uid)
                             if v.uid not in self._last_known:
                                 self._last_known[v.uid] = {"rect": v.rect, "stale": 0, "ts": frame_ts}
@@ -269,9 +288,9 @@ class FastTrackThread:
 
                             # ── Instrumentation calage _GRID_N / _FB_MAX_ERR / _SCALE_CLAMP ──
                             if of_stats is not None:
-                                bench.note("F_of_good_points_pct", of_stats["good_pct"])
-                                bench.note("F_of_fb_err_med", of_stats["fb_err_med"])
-                                bench.note("F_of_scale_raw", of_stats["scale_raw"])
+                                bench.note("fast_of_good_points_pct", of_stats["good_pct"])
+                                bench.note("fast_of_fb_err_med", of_stats["fb_err_med"])
+                                bench.note("fast_of_scale_raw", of_stats["scale_raw"])
 
                             # H6 PATCH 1a + 2: roi_source + gauges streak inconditionnels
                             roi_src = "of_ok" if of_succeeded else "fallback"
@@ -297,7 +316,7 @@ class FastTrackThread:
                                         last_rect = last_state.get("rect", candidate_rect)
                                         candidate_rect = (last_rect[0] + shift_x,last_rect[1] + shift_y,last_rect[2], last_rect[3])
                                     else:
-                                        bench.note("F_extrapolation_px", 0.0)
+                                        bench.note("fast_extrapolation_px", 0.0)
                                 else:
                                     candidate_rect = last_state["rect"]
                             of_outcomes.append((v, last_state, candidate_rect, of_succeeded))
@@ -310,35 +329,34 @@ class FastTrackThread:
                                 if last_state["stale"] > max_stale:
                                     bench.count("fast_of_streak_expire_total")
                                 else:
-                                    bench.count("F_of_streak_skip_total")
-                                    bench.note("F_of_streak_skip_uid", v.uid)
-                                    bench.note("F_of_fail_streak_at_skip", last_state.get("of_fail_streak", 0))
+                                    bench.count("fast_of_streak_skip_total")
+                                    bench.note("fast_of_streak_skip_uid", v.uid)
+                                    bench.note("fast_of_fail_streak_at_skip", last_state.get("of_fail_streak", 0))
                                 continue  # skip NCC; next UID
                             ncc_bypassed = False
-                            bench.count("F_mask_ncc_processed_total")
+                            bench.count("fast_mask_ncc_processed_total")
                             if v.template is not None:
-                                if v.template_capture_frame_ts > 0:
+                                if v.template_capture_frame_ts is not None:
                                     _tpl_age_ms = (frame_ts - v.template_capture_frame_ts) * 1000.0
                                 else:
+                                    bench.count("fast_template_age_missing_ts_total")
                                     _tpl_age_ms = float("inf")
                                 _of_healthy = of_succeeded and last_state.get("of_fail_streak", 0) == 0
                                 _needs_resync = _tpl_age_ms >= snap.template_refresh_ms
                                 if _of_healthy and not _needs_resync and not v.fast_suspect:
                                     # Bypass : on fait confiance au rect OF, aucun matchTemplate.
                                     ncc_bypassed = True
-                                    bench.count("F_ncc_bypass_total")
-                                    bench.note("F_bypass_last_uid", v.uid)
+                                    bench.count("fast_ncc_bypass_total")
+                                    bench.note("fast_bypass_last_uid", v.uid)
                                     ncc_rect, score = None, 0.0
                                 else:
                                     with bench.timer("fast_margin_ms"):
                                         margin = self._adaptive_margin(v, frame_ts, snap)
                                     with bench.timer("fast_ncc_call_ms"):
                                         ncc_rect, score = self._ncc_on_roi(curr_gray, candidate_rect, v.template, snap, margin=margin)
-                                    if v.template_capture_frame_ts > 0:
-                                        bench.probe("F_template_age_ms", _tpl_age_ms)
+                                    if v.template_capture_frame_ts is not None:
+                                        bench.probe("fast_template_age_ms", _tpl_age_ms)
                             else:
-                                # Défensif : FastMaskView.template est garanti non-None.
-                                # Garder le score à 0.0; cela reste un échec NCC, sans relaxation.
                                 ncc_rect, score = None, 0.0
                             if ncc_rect is not None:
                                 # ── Vélocité inter-tick : centre(ncc_rect) − centre(last_state["rect"]) / dt ──
@@ -358,7 +376,7 @@ class FastTrackThread:
                                 if score >= ncc_v_gate:
                                     last_state["vx_f"] = vx_f
                                     last_state["vy_f"] = vy_f
-                                if v.template_capture_frame_ts > 0:
+                                if v.template_capture_frame_ts is not None:
                                     template_age_ms = (frame_ts - v.template_capture_frame_ts) * 1000.0
                                     _refresh_nominal = score >= ncc_refresh_gate and template_age_ms >= snap.template_refresh_ms
                                     _refresh_forced  = template_age_ms > 1.7 * snap.template_refresh_ms
@@ -379,13 +397,13 @@ class FastTrackThread:
                                 bench.count("fast_tracked_ncc_total")
                             elif ncc_bypassed:
                                 last_state["bypass_streak"] = last_state.get("bypass_streak", 0) + 1
-                                bench.count("F_bypass_consecutive_total")
-                                bench.note("F_bypass_streak_at_publish", last_state["bypass_streak"])
+                                bench.count("fast_bypass_consecutive_total")
+                                bench.note("fast_bypass_streak_at_publish", last_state["bypass_streak"])
                                 plop = last_state["bypass_streak"]
                                 #log.info(f"last_state[bypass_streak]={plop} snap.bypass_streak_max={snap.bypass_streak_max}")
                                 if last_state["bypass_streak"] >= snap.bypass_streak_max:
                                     lost_reports.append((v.uid, "bypass_streak_exhausted", frame_ts, frame_id, generation))
-                                    bench.count("F_bypass_forced_lost_total")
+                                    bench.count("fast_bypass_forced_lost_total")
                                     continue
                                 # PATCH 4 : chemin bypass — propagation vitesse OF
                                 last_state["vx_f"] = last_state.get("vx_of", last_state.get("vx_f", 0.0))
@@ -396,7 +414,7 @@ class FastTrackThread:
                                 results.append((v.uid, candidate_rect, 1.0,last_state.get("vx_f", 0.0), last_state.get("vy_f", 0.0),replace(v, current_rect=candidate_rect, confidence=1.0,last_source="fast",last_detected_frame_id=frame_id,fast_update_kind="bypass")))
                                 bench.count("fast_tracked_bypass_total")
                             else:
-                                if (v.template is not None and v.template_capture_frame_ts > 0
+                                if (v.template is not None and v.template_capture_frame_ts is not None
                                         and of_succeeded and last_state.get("of_fail_streak", 0) == 0):
                                     _forced_age_ms = (frame_ts - v.template_capture_frame_ts) * 1000.0
                                     if _forced_age_ms > 1.7 * snap.template_refresh_ms:
@@ -412,25 +430,25 @@ class FastTrackThread:
                                 if last_state["stale"] > max_stale:
                                     bench.count("fast_stale_expire_total")
                                 else:
-                                    bench.count("F_ncc_stale_skipped_total")
-                                    bench.note("F_ncc_stale_skip_uid", v.uid)
-                                    bench.note("F_ncc_score_at_skip", score)
-                                    if v.template is not None and v.template_capture_frame_ts > 0:
-                                        bench.note("F_ncc_template_age_at_skip", (frame_ts - v.template_capture_frame_ts) * 1000.0)
-                                    bench.note("F_roi_source_at_skip", int(of_succeeded and last_state.get("of_fail_streak", 0) == 0))
+                                    bench.count("fast_ncc_stale_skipped_total")
+                                    bench.note("fast_ncc_stale_skip_uid", v.uid)
+                                    bench.note("fast_ncc_score_at_skip", score)
+                                    if v.template is not None and v.template_capture_frame_ts is not None:
+                                        bench.note("fast_ncc_template_age_at_skip", (frame_ts - v.template_capture_frame_ts) * 1000.0)
+                                    bench.note("fast_roi_source_at_skip", int(of_succeeded and last_state.get("of_fail_streak", 0) == 0))
                                     # σ texture du patch candidate_rect (curr_gray) + magnitude mouvement OF
                                     _sx, _sy, _sw, _sh = (int(c) for c in candidate_rect)
                                     _sx0 = max(_sx, 0); _sy0 = max(_sy, 0)
                                     _sx1 = min(_sx + _sw, snap.screen_w)
                                     _sy1 = min(_sy + _sh, snap.screen_h)
                                     if _sx1 > _sx0 and _sy1 > _sy0:
-                                        bench.note("F_roi_texture_std_at_skip", float(curr_gray[_sy0:_sy1, _sx0:_sx1].std()))
-                                    bench.note("F_roi_motion_px_s_at_skip", math.hypot(last_state.get("vx_of", 0.0), last_state.get("vy_of", 0.0)))
+                                        bench.note("fast_roi_texture_std_at_skip", float(curr_gray[_sy0:_sy1, _sx0:_sx1].std()))
+                                    bench.note("fast_roi_motion_px_s_at_skip", math.hypot(last_state.get("vx_of", 0.0), last_state.get("vy_of", 0.0)))
                                     _last_rect = last_state.get("rect", candidate_rect)
                                     _dc_x = (candidate_rect[0] + candidate_rect[2] / 2.0) - (_last_rect[0] + _last_rect[2] / 2.0)
                                     _dc_y = (candidate_rect[1] + candidate_rect[3] / 2.0) - (_last_rect[1] + _last_rect[3] / 2.0)
                                     _drift_px = math.hypot(_dc_x, _dc_y)
-                                    bench.note("F_roi_drift_px_at_skip", _drift_px)
+                                    bench.note("fast_roi_drift_px_at_skip", _drift_px)
                                     if (last_state.get("bypass_streak", 0) == 0 and _drift_px > snap.drift_sync_threshold_px):
                                         _cx, _cy, _cw, _ch = (int(c) for c in candidate_rect)
                                         fx0 = max(_cx, 0); fy0 = max(_cy, 0)
@@ -440,7 +458,7 @@ class FastTrackThread:
                                             local_template = curr_gray[fy0:fy1, fx0:fx1].copy()
                                             self._templates[v.uid] = (local_template, frame_ts)
                                             v = replace(v, template=local_template, template_capture_frame_ts=frame_ts)
-                                            bench.count("F_ncc_drift_resync_total")
+                                            bench.count("fast_ncc_drift_resync_total")
                     # ── 5. Purger masques disparus ──
                     with bench.timer("fast_publish_ms"):
                         for old_id in list(self._last_known.keys()):

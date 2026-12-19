@@ -187,6 +187,11 @@ class Tracker:
                     else:
                         mask.fast_match_streak = 0
                     continue
+                # L5.1T / Rule 2-ter: suspect masks retain lifecycle streaks on
+                # every accepted Fast no-update, whatever the no-update cause.
+                if mask.state == MaskState.TENTATIVE or mask.fast_suspect:
+                    bench.count("tracker_suspect_miss_frozen_total")
+                    continue
                 # Only a result for this mask with no update advances the fast miss counter.
                 mask.fast_match_streak = 0
                 mask.fast_miss_streak += 1

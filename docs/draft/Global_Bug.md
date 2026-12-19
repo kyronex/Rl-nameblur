@@ -1,9 +1,9 @@
 # Plan Directeur Unifié d’Architecture et de Refactorisation (Autonome)
 
-> Document autonome consolidant l’audit technique et le séquencement des lots du refactor du floutage des nameplates Rocket League. Lots clos consignés dans leurs fiches : L1.1, L1.2, L1.3, L2.0, L2.1, L2.2, L2.1b, CT-1, CT-2, CT-3, CT-4, R3, L3.1, L4.1 et L5.1a/ARB-12; la migration/nettoyage des réglages dumper reste rattachée à L7.2 et n’est pas déclaré clos ici. L2.1b et L5.1a reposent sur des vérifications synthétiques/statique seulement, sans run complet de pipeline revendiqué. CT-1 et CT-2/CT-3/CT-4, R3, L3.1 et L4.1 conservent les validations par run réel déclarées dans leurs fiches. Les tests utilisateur du 18/12/2026 après migration L1.1 sont déclarés OK sans régression; cette déclaration ne remplace pas les preuves spécifiques de chaque lot. L1.1 est clos : les trois reliquats temporels de `main.py::main` sont migrés (deux comptés sur l’instance `Tracker.negative_dt_counter`, un sans comptage). Les exceptions documentées `tracker/associator.py::Associator` et `threads/fast_track_thread.py::FastTrackThread._adaptive_margin` restent hors migration. Prochaine séquence: L5.1T/L5.1c, L4.2 (encore ouvert), puis L6.1/L7.1 et travaux restants L7.2/L8. Les autres travaux restent ouverts sauf statut explicite.
+> Document autonome consolidant l’audit technique et le séquencement des lots du refactor du floutage des nameplates Rocket League. Lots clos consignés dans leurs fiches : L1.1, L1.2, L1.3, L2.0, L2.1, L2.2, L2.1b, CT-1, CT-2, CT-3, CT-4, R3, L3.1, L4.1, L5.1a/ARB-12 et L5.1T/L5.1c (vérifications synthétiques/statique seulement); la migration/nettoyage des réglages dumper reste rattachée à L7.2 et n’est pas déclaré clos ici. L2.1b et L5.1a reposent sur des vérifications synthétiques/statique seulement, sans run complet de pipeline revendiqué. CT-1 et CT-2/CT-3/CT-4, R3, L3.1 et L4.1 conservent les validations par run réel déclarées dans leurs fiches. Les tests utilisateur du 18/12/2026 après migration L1.1 sont déclarés OK sans régression; cette déclaration ne remplace pas les preuves spécifiques de chaque lot. L1.1 est clos : les trois reliquats temporels de `main.py::main` sont migrés (deux comptés sur l’instance `Tracker.negative_dt_counter`, un sans comptage). Les exceptions documentées `tracker/associator.py::Associator` et `threads/fast_track_thread.py::FastTrackThread._adaptive_margin` restent hors migration. Prochaine séquence: L5.1b (encore ouvert; échéance ARB-16 inchangée ici), L4.2 (encore ouvert), puis L6.1/L7.1 et travaux restants L7.2/L8. Les autres travaux restent ouverts sauf statut explicite.
 > **Guide d’onboarding développeur & conventions d’adaptation**
 >
-> - **Lire et exécuter :** suivre strictement la séquence de sous-lots L1 → L8 indiquée ci-dessous (y compris l’ordre exact L4.1 → L5.1a → L5.1T → L5.1b → L5.1c → L4.2). Chaque sous-lot est un commit exécutable. Les ARB-1 à ARB-16 sont des contrats bloquants : ne pas coder un lot qui les contourne. Chaque gate de clôture exige tests pertinents et validation visuelle de sa checklist; preuves absentes restent « non vérifiables ».
+> - **Lire et exécuter :** suivre strictement la séquence de sous-lots L1 → L8 indiquée ci-dessous (y compris l’ordre exact L4.1 → L5.1a → L5.1T/L5.1c → L5.1b → L4.2). Chaque sous-lot est un commit exécutable. Les ARB-1 à ARB-16 sont des contrats bloquants : ne pas coder un lot qui les contourne. Chaque gate de clôture exige tests pertinents et validation visuelle de sa checklist; preuves absentes restent « non vérifiables ».
 > - **Références d’implémentation :** constantes numériques, noms de champs/méthodes et signatures des blocs « Spécifications bas niveau & invariants (référence d’implémentation) » sont des valeurs cibles de référence. Les adapter aux conventions du code réel si nécessaire, sans violer les invariants mathématiques, l’ordre des transformations, la monotonie des identifiants ni les règles de concurrence/propriété. Aucune adaptation ne réintroduit un contrat temporaire rejeté. Les paramètres chiffrés ci-dessous qui ne sont pas calibrés sont des valeurs par défaut à calibrer (RuntimeConfig, ou configuration du composant concerné); des micro-arbitrages auront lieu lors de l’intégration.
 > - **Pourquoi cette architecture :** pipeline hybride sur flux de jeu de type Rocket League : un Fast Path temps réel maintient une sortie à faible latence, tandis qu’un Slow Path OCR/détection asynchrone confirme les identités. La latence et le retard accumulé comptent; une erreur de frame ou une course peut laisser fuiter une zone sensible, et les buffers, événements, handles ou allocations cumulés menacent la stabilité des longues sessions.
 
@@ -36,7 +36,7 @@
 | `0.0` par défaut; à revoir | Champs de frame listés ci-dessous; voir détails juste après le tableau.        |
 | Obligatoire                | `last_detected_frame_ts`                                                       |
 
-- Les sentinelles numériques et les gardes `template_capture_frame_ts > 0` dans `threads/fast_track_thread.py` (env. emplacement de code, 326–337, 367–387) restent à revoir en L5.1c. Les champs concernés sont `template_capture_frame_ts`, `last_matched_tick_frame_ts`, `created_frame_ts` et `last_seen_detect_frame_ts`; ne pas modifier leurs défauts dans ce lot.
+- Les sentinelles numériques des timestamps Fast sont migrées en L5.1c : `template_capture_frame_ts` vaut `None` si absent; `last_matched_tick_frame_ts`, `created_frame_ts` et `last_seen_detect_frame_ts` sont requis sans défaut sur `Mask` et les champs requis du view correspondant. Aucun champ temporel n’utilise zéro comme valeur d’absence.
 
 ## 2. Arbitrages
 
@@ -88,10 +88,15 @@ Les identifiants CT-1 à CT-5 sont les seules références normatives des cinq s
 
 **Correspondance des règles de timestamps (arbitrage L2.0) :**
 
-| Identifiant actuel | Ancien repère | Contrat                                                                                                        |
-| ------------------ | ------------- | -------------------------------------------------------------------------------------------------------------- |
-| TS-1               | —             | Timestamp absent : ignorer l’opération et incrémenter un compteur nommé par opération; aucune valeur de repli. |
-| TS-2               | —             | Sentinelles : absent = `None`.                                                                                 |
+**TS-1** (Identifiant actuel)
+
+- **Ancien repère** : —
+- **Contrat** : Timestamp absent : ignorer l’opération et incrémenter un compteur nommé par opération; aucune valeur de repli.
+
+**TS-2** (Identifiant actuel)
+
+- **Ancien repère** : —
+- **Contrat** : Sentinelles : absent = `None`.
 
 ## 3. Ordre des lots
 
@@ -99,29 +104,80 @@ Chaque `Lx.y` est un commit autonome, l’application tourne à l’issue du com
 
 **État synthétique des fiches :**
 
-| Lot            | Statut synthétique                                                                                                  | Références principales vérifiées                                                                                                                                                                                        |
-| -------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| L1.1           | Clos; tests utilisateurs 18/12/2026 OK sans régression après migration.                                             | `core/timebase.py::is_elapsed`, `core/timebase.py::is_elapsed_counted`, `main.py::main`                                                                                                                                 |
-| L1.2           | Terminé; sources de configuration vérifiées dans cette révision; appels de reload commentés et gelés jusqu’à L8.2.  | `config/config.py::build_runtime_config`, `config/config.py::ConfigError`, `config/config.py::RuntimeConfig`, `tracker/models.py::TrackerConfig.validate`, `capture/config.py::CaptureConfig.validate`, `main.py::main` |
-| L1.3           | Implémentation consignée terminée; pas de validation runtime spécifique revendiquée.                                | `threads/capture_thread.py::CaptureThread.start`, `threads/capture_thread.py::CaptureThread._validate_frame`, `threads/capture_thread.py::CaptureThread._publish`                                                       |
-| L2.0           | Clos; compteur `registry_mark_matched_missing_ts_total` identifié, sans prétendre qu’il a été observé ou déclenché. | `tracker/registry.py::MaskRegistry.mark_matched`, `tracker/registry.py::MaskRegistry.create`                                                                                                                            |
-| L2.1           | Renommage livré; essais utilisateur 18/12/2026 OK sans régression après migration.                                  | `core/mask.py::Mask`, `tracker/registry.py::MaskRegistry`, `tracker/tracker.py::Tracker`                                                                                                                                |
-| L2.2           | Identité lifecycle livrée; preuve utilisateur mentionnée dans fiche, sans autre run revendiqué.                     | `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.tick_and_expire`, `tracker/tracker.py::Tracker.apply_fast_detections`                                                                               |
-| L2.1b          | Livré; contrôles synthétiques seulement, aucun run pipeline revendiqué.                                             | `threads/capture_thread.py::FrameContext.__post_init__`, `threads/capture_thread.py::CaptureThread._publish`                                                                                                            |
-| CT-1           | Clos selon validation runtime déclarée avant L3.1.                                                                  | `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.mark_matched`                                                                                                                                       |
-| CT-2/CT-3/CT-4 | Clos selon run réel déclaré; CT-4 reste instrumentation sans fail-fast.                                             | `core/mask.py::Mask.continuity_ref_frame_ts`, `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.create`                                                                                               |
-| R3             | Clos selon run réel déclaré le 12/12/2026.                                                                          | `bench/bench.py::Bench.last_events` (non revérifié, fichier non fourni)                                                                                                                                                 |
-| L3.1           | Clos selon run réel déclaré le 12/12/2026.                                                                          | `main.py::main`, `tracker/tracker.py::Tracker.apply_slow_detections`                                                                                                                                                    |
-| L4.1           | Clos selon run réel déclaré le 12/12/2026; égalité du seuil d’âge rejetée.                                          | `main.py::main::"is_elapsed_counted(ctx.frame_ts, result_frame_ts"`                                                                                                                                                     |
-| L5.1a          | Clos sur compilation et vérifications synthétiques/statique; pas de run complet.                                    | `threads/fast_track_thread.py::FastTrackThread._worker`, `main.py::main`, `tracker/registry.py::MaskRegistry.force_lost`                                                                                                |
+**L1.1** (Lot)
+
+- **Statut synthétique** : Clos; tests utilisateurs 18/12/2026 OK sans régression après migration.
+- **Références principales vérifiées** : `core/timebase.py::is_elapsed`, `core/timebase.py::is_elapsed_counted`, `main.py::main`
+
+**L1.2** (Lot)
+
+- **Statut synthétique** : Terminé; sources de configuration vérifiées dans cette révision; appels de reload commentés et gelés jusqu’à L8.2.
+- **Références principales vérifiées** : `config/config.py::build_runtime_config`, `config/config.py::ConfigError`, `config/config.py::RuntimeConfig`, `tracker/models.py::TrackerConfig.validate`, `capture/config.py::CaptureConfig.validate`, `main.py::main`
+
+**L1.3** (Lot)
+
+- **Statut synthétique** : Implémentation consignée terminée; pas de validation runtime spécifique revendiquée.
+- **Références principales vérifiées** : `threads/capture_thread.py::CaptureThread.start`, `threads/capture_thread.py::CaptureThread._validate_frame`, `threads/capture_thread.py::CaptureThread._publish`
+
+**L2.0** (Lot)
+
+- **Statut synthétique** : Clos; compteur `registry_mark_matched_missing_ts_total` identifié, sans prétendre qu’il a été observé ou déclenché.
+- **Références principales vérifiées** : `tracker/registry.py::MaskRegistry.mark_matched`, `tracker/registry.py::MaskRegistry.create`
+
+**L2.1** (Lot)
+
+- **Statut synthétique** : Renommage livré; essais utilisateur 18/12/2026 OK sans régression après migration.
+- **Références principales vérifiées** : `core/mask.py::Mask`, `tracker/registry.py::MaskRegistry`, `tracker/tracker.py::Tracker`
+
+**L2.2** (Lot)
+
+- **Statut synthétique** : Identité lifecycle livrée; preuve utilisateur mentionnée dans fiche, sans autre run revendiqué.
+- **Références principales vérifiées** : `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.tick_and_expire`, `tracker/tracker.py::Tracker.apply_fast_detections`
+
+**L2.1b** (Lot)
+
+- **Statut synthétique** : Livré; contrôles synthétiques seulement, aucun run pipeline revendiqué.
+- **Références principales vérifiées** : `threads/capture_thread.py::FrameContext.__post_init__`, `threads/capture_thread.py::CaptureThread._publish`
+
+**CT-1** (Lot)
+
+- **Statut synthétique** : Clos selon validation runtime déclarée avant L3.1.
+- **Références principales vérifiées** : `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.mark_matched`
+
+**CT-2/CT-3/CT-4** (Lot)
+
+- **Statut synthétique** : Clos selon run réel déclaré; CT-4 reste instrumentation sans fail-fast.
+- **Références principales vérifiées** : `core/mask.py::Mask.continuity_ref_frame_ts`, `core/mask.py::Mask.transition`, `tracker/registry.py::MaskRegistry.create`
+
+**R3** (Lot)
+
+- **Statut synthétique** : Clos selon run réel déclaré le 12/12/2026.
+- **Références principales vérifiées** : `bench/bench.py::Bench.last_events` (non revérifié, fichier non fourni)
+
+**L3.1** (Lot)
+
+- **Statut synthétique** : Clos selon run réel déclaré le 12/12/2026.
+- **Références principales vérifiées** : `main.py::main`, `tracker/tracker.py::Tracker.apply_slow_detections`
+
+**L4.1** (Lot)
+
+- **Statut synthétique** : Clos selon run réel déclaré le 12/12/2026; égalité du seuil d’âge rejetée.
+- **Références principales vérifiées** : `main.py::main::"is_elapsed_counted(ctx.frame_ts, result_frame_ts"`
+
+**L5.1a** (Lot)
+
+- **Statut synthétique** : Clos sur compilation et vérifications synthétiques/statique; pas de run complet.
+- **Références principales vérifiées** : `threads/fast_track_thread.py::FastTrackThread._worker`, `main.py::main`, `tracker/registry.py::MaskRegistry.force_lost`
 
 Les lots non listés comme clos demeurent ouverts ou relèvent de la phase 2; les résiduels au sein des lots clos (dont l’exception `Associator`, `_adaptive_margin` et CT-4 sans fail-fast) restent explicitement indiqués dans leurs fiches.
 
-**Ordre d’exécution exact :** L1.1 → L1.2 → L1.3 → L2.0 → L2.1 → L2.2 → L2.1b → E2 (CT-1) → lot continuité CT-2/CT-3/CT-4 instrumenté sans fail-fast → R3 (lecture Bench synchronisée, validé par run réel le 2026-12-12) → L3.1 (validé par run réel le 2026-12-12) → L4.1 (validé par run réel le 2026-12-12; compteurs Slow/A1 observés) → L5.1a (clos sur vérifications synthétiques/statique, sans run complet) → L5.1T → L5.1b → L5.1c → L4.2 (cycle lifecycle/drain intégral) → L6.1 → L7.1 → lot dumper L7.2 (CT-5) → L8.1 → L8.2 → L8.3. L4 est donc volontairement livré en deux sous-lots autour de L5 afin d’éviter que les transitions lifecycle précèdent l’application Fast exclusivement par `main`; l’application tourne après chaque commit. L’invariant LOST est instrumenté sans exception; sa validation par run réel a précédé L3.1.
+**Ordre d’exécution exact :** L1.1 → L1.2 → L1.3 → L2.0 → L2.1 → L2.2 → L2.1b → E2 (CT-1) → lot continuité CT-2/CT-3/CT-4 instrumenté sans fail-fast → R3 (lecture Bench synchronisée, validé par run réel le 2026-12-12) → L3.1 (validé par run réel le 2026-12-12) → L4.1 (validé par run réel le 2026-12-12; compteurs Slow/A1 observés) → L5.1a (clos sur vérifications synthétiques/statique, sans run complet) → L5.1T/L5.1c (patch livré, validation finale à faire) → L5.1b → L4.2 (cycle lifecycle/drain intégral) → L6.1 → L7.1 → lot dumper L7.2 (CT-5) → L8.1 → L8.2 → L8.3. L4 est donc volontairement livré en deux sous-lots autour de L5 afin d’éviter que les transitions lifecycle précèdent l’application Fast exclusivement par `main`; l’application tourne après chaque commit. L’invariant LOST est instrumenté sans exception; sa validation par run réel a précédé L3.1.
 
 **Prochaines étapes :** L4.1 reste validé par run réel (2026-12-12) avec compteurs Slow/A1 observés. L5.1a/ARB-12 est clos sur py_compile et contrôles synthétiques, sans run complet. Suivent L5.1T/L5.1b/L5.1c (streaks et `last_detected_ts`), L4.2 (cycle lifecycle/drain toujours ouvert), L6.1 et L7.1. L7.2 reçoit la migration et le cleanup dumper; autres tâches dumper y restent à fermer. Les validations run réel antérieures demeurent celles consignées dans leurs fiches.
 
 **Points ouverts/à suivre encore consignés au plan :** P09 demeure Non conforme/à faire et est affecté à L8.2 (après P07/L5), avec reconstruction coordonnée et snapshot cohérent par cycle; FastTrackConfig et les reloads de Tracker/Fast sont explicitement reportés à cette fiche. P05.2 est clos avec L1.1 : base de temps commune vérifiée sans réserve (cv2, dxcam, mss et wgc utilisent perf_counter(); frame_ts est transmis sans modification jusqu’à la sortie). La fiche L1.1 indique `core/mask.py` et `bench/bench.py` vérifiés; le commit 2 valide les changements latence négative de `core/mask.py` selon la déclaration utilisateur. `bench/bench.py` n’est pas dans les fichiers des deux commits L1.2; aucune nouvelle vérification de ce fichier n’est rapportée pour L1.2. Les statuts de validation runtime restent fondés sur les déclarations utilisateur, non rejouées indépendamment ici. Le risque de confidentialité des masques `LOST` non floutés reste OUVERT. Autres éléments explicitement ouverts ou différés dans le plan : motifs REMOVED à définir en L4.2, plafond de `matchTemplate` à décider en L7.1, taille du ring et politique de copies de frames à décider en L7.2, P08.1 (Partiel/ouvert, décision notification après profilage), P02.2/P03.4 (Non vérifiables sans preuves runtime), P06 (Partiel), ainsi que P05.4/P08 et les lots restants des phases L2–L8 à exécuter.
+
+**Phase 2 — Harmonisation globale des noms de métriques :** auditer et harmoniser les familles hors convention commune, après inventaire des émetteurs et consommateurs. Familles sans suffixe `_total` : `capture_error` (`threads/capture_thread.py::CaptureThread._worker`), `send_overwritten` (`threads/send_thread.py::SendThread.publish`) et `tracker_detections_in` (`tracker/tracker.py::Tracker.apply_slow_detections`). Familles sans nom de module/domaine : `negative_dt_total` (`tracker/tracker.py::Tracker.tick`) et `missing_ts_total` (`tracker/tracker.py::Tracker.tick`, `tracker/registry.py::MaskRegistry.tick_and_expire` et autres points de publication du registre). Préserver les consommateurs et décider explicitement les migrations de schéma. Le canal `fastC_` défini par `bench::_FAST_PROBE_PREFIXES`, `bench::_is_fast_probe` et `snapshot_fast` (consommé par le mode JSONL writer `fast`) n’est actuellement alimenté par aucun code; décider en phase 2 de le conserver comme point d’extension ou de le supprimer. Les jauges pointées `fast_snap._ncc_v_gate` et `fast_snap._ncc_refresh_gate` de `threads/fast_track_thread.py::FastTrackThread` restent volontairement inchangées jusque-là; les aligner en phase 2 sur `<module>_<objet>_<cause>`.
 
 ### L1 — Base de temps, RuntimeConfig complet et cohérence des paramètres
 
@@ -261,11 +317,11 @@ Inventaire vérifié sur les sources réelles (emplacement de code-indexées), p
 
 **Points rattachés :** A10, A7, P07, P05.3.3–3.4; retrait de l’accès direct au registry par Fast.
 
-**Ordre des sous-lots :** L5.1a (clos, sans run pipeline revendiqué) → L5.1T → L5.1b → L5.1c. Les gates runtime/visuels restent à satisfaire lorsqu’ils sont requis.
+**Ordre des sous-lots :** L5.1a (clos, sans run pipeline revendiqué) → L5.1T/L5.1c → L5.1b. Les gates runtime/visuels restent à satisfaire lorsqu’ils sont requis.
 
 #### L5.1a — Proposeur Fast, écrivain unique et génération
 
-**Statut :** clos sur confidentialité selon ARB-12 après `py_compile` et vérifications synthétiques; aucun run complet de pipeline. Le correctif de type `FastMaskView.template` non-Optional clôt le reliquat de l’arbitrage 1. Tests utilisateur OK (18/12/2026), sans régression après migration L1.1. L’arbitrage 2-ter (échec NCC sur masque suspect : reste `TENTATIVE`/suspect et streaks conservés) n’est pas implémenté; il relève de L5.1T/L5.1c.
+**Statut :** clos sur confidentialité selon ARB-12 après `py_compile` et vérifications synthétiques; aucun run complet de pipeline. Le correctif de type `FastMaskView.template` non-Optional clôt le reliquat de l’arbitrage 1. Tests utilisateur OK (18/12/2026), sans régression après migration L1.1. L’arbitrage 2-ter est désormais implémenté dans L5.1T/L5.1c (voir fiches); le statut L5.1a reste limité à ARB-12.
 
 **Périmètre :** Fast publie `FastResult`, dataclass frozen/slots avec `ctx`, `snapshot_frame_id`,
 `generation`, `seq`, `updates`, `lost_reports` et `view`. `generation` est le `slow_generation`
@@ -297,7 +353,7 @@ Le template rafraîchi par Fast reste local au worker (point ouvert). Si aucun S
 **Références vérifiées :** `threads/fast_track_thread.py::FastTrackThread._worker`, `threads/fast_track_thread.py::FastTrackThread.get_result`, `threads/fast_track_thread.py::FastTrackThread.reset_from_snapshot`, `main.py::main`, `tracker/tracker.py::Tracker.apply_fast_detections`, `tracker/registry.py::MaskRegistry.force_lost`, `tracker/registry.py::MaskRegistry.create`, `tracker/tracker.py::Tracker.apply_slow_detections`, `core/mask.py::FastMaskView`. `core/blur.py::apply_blur` n’est pas vérifiable sur les sources de vérité fournies (non revérifié, fichier non fourni).
 **Fichiers :** `threads/fast_track_thread.py`, `main.py`, `tracker/tracker.py`, `tracker/registry.py`, `core/mask.py`, `Global_Bug.md`. **Validation :** `py_compile` et contrôles synthétiques/statique; pas de run complet. Tests utilisateur OK (18/12/2026), sans régression après migration L1.1. **Reliquats :** L5.1T/L5.1c, L5.1b et lifecycle complet L4.2.
 
-**Règle template (L5.1a) :** `tracker/registry.py::MaskRegistry.create` exige `np.ndarray`, lève `TypeError` sinon et retourne `Optional[Mask]`. `tracker/tracker.py::Tracker.apply_slow_detections` refuse une création sans template, incrémente `tracker_create_missing_template_total` et enregistre une zone one-shot via `Tracker.take_slow_blur_zones`; `main.py::main` récupère ces zones et les passe à `core/blur.py::apply_blur` (non revérifié, fichier non fourni) uniquement sur le cycle Slow accepté. Un match Slow sans template ne remplace pas l’ancien template (`tracker/tracker.py::Tracker.apply_slow_detections`). `core/mask.py::FastMaskView.template` est désormais annoté `np.ndarray` non-Optional; `core/mask.py::Mask.template` reste Optional (suivi facultatif). Le seul constructeur de FastMaskView est `core/mask.py::Mask.to_fast_view`; les créations de masque dans `tracker/tracker.py::Tracker.apply_slow_detections` refusent une détection sans template avant `MaskRegistry.create`. La branche None du worker (`threads/fast_track_thread.py::FastTrackThread._worker`) reste uniquement défensive et conserve score `0.0`, donc un échec NCC sans relaxation. Le compteur `registry_mark_matched_missing_ts_total` L2.0 reste un compteur dédié; tests utilisateur OK (18/12/2026), sans régression après migration L1.1. Son déclenchement ou son observation en conditions réelles n’est pas revendiqué.
+**Règle template (L5.1a) :** `tracker/tracker.py::Tracker.apply_slow_detections` refuse une création lorsque `det.template is None`, incrémente `tracker_create_missing_template_total` et enregistre une zone one-shot via `Tracker.take_slow_blur_zones`; cette garde reste la première ligne de défense. `tracker/registry.py::MaskRegistry.create` impose aussi à son point d’entrée que `template` soit un `np.ndarray` et lève `TypeError` sinon, avant toute mutation d’état (aucun UID consommé ni compteur modifié); son annotation de retour reste `Optional[Mask]`. Un match Slow sans template ne remplace pas l’ancien template (`tracker/tracker.py::Tracker.apply_slow_detections`). `main.py::main` récupère les zones one-shot et les passe à `core/blur.py::apply_blur` (non revérifié, fichier non fourni) uniquement sur le cycle Slow accepté. `core/mask.py::FastMaskView.template` est annoté `np.ndarray` non-Optional; `core/mask.py::Mask.template` reste Optional (suivi facultatif). `core/mask.py::Mask.to_fast_view` n’ajoute pas de validation du template : l’option c n’a pas été retenue. La garde None du worker (`threads/fast_track_thread.py::FastTrackThread._worker`) reste défensive et conserve le score `0.0`, donc un échec NCC sans relaxation. Le compteur `registry_mark_matched_missing_ts_total` L2.0 reste dédié; tests utilisateur OK (18/12/2026), sans régression après migration L1.1. Son déclenchement ou son observation en conditions réelles n’est pas revendiqué.
 Ne pas modifier l’expiration ARB-16 dans ce sous-lot.
 **Points ouverts :** le template rafraîchi reste local au worker; conserver `FastMaskView.view`
 pour les tests futurs de contenu. Si `fast_lost_report_override_total` est élevé au run réel,
@@ -334,14 +390,14 @@ ce n’est pas un rejet nonmonotonic/stale L4.1, seulement un résultat ignoré.
 
 #### L5.1T — État TENTATIVE et fiabilité Fast
 
-**Portée complémentaire (arbitrage 2-ter, non implémenté) :** sur échec NCC d’un masque suspect, il reste `TENTATIVE`/suspect et les streaks sont conservés; implémenter et valider ce contrat dans les lots L5.1T/L5.1c.
+**Portée complémentaire (arbitrage 2-ter, livré ici) :** un masque suspect (`TENTATIVE` ou `fast_suspect`) ne modifie ni `fast_match_streak` ni `fast_miss_streak` lors d’un Fast accepté sans mise à jour, quelle qu’en soit la cause. Il reste TENTATIVE et flouté; la sortie de suspicion se fait seulement via `fast_suspect_timeout_s` ou Slow. Les streaks worker `of_fail_streak` et `bypass_streak` continuent normalement.
 
-`PENDING` devient `TENTATIVE` après `fast_tentative_min_matches` updates NCC Fast acceptées par `main`, si non suspect; chaque transition émet `TENTATIVE`. TENTATIVE est flouté, PENDING ne l’est pas. Seul Slow confirme; Fast ne compte pas vers `confirm_after`. Un Fast accepté sans update incrémente `fast_miss_streak` et remet `fast_match_streak` à zéro; toute update remet les misses à zéro. À `fast_tentative_max_misses`, TENTATIVE devient PENDING avec `DEMOTED`, raison `miss_streak`. Slow accepté absent remet `fast_match_streak` à zéro; Slow trouvé/rejeté ne le remet pas. Les misses Slow ne comptent pas.
+`PENDING` devient `TENTATIVE` après `fast_tentative_min_matches` updates NCC Fast acceptées par `main`, si non suspect; chaque transition émet `TENTATIVE`. TENTATIVE est flouté, PENDING ne l’est pas. Seul Slow confirme; Fast ne compte pas vers `confirm_after`. Pour les masques non suspects, un Fast accepté sans update incrémente `fast_miss_streak` et remet `fast_match_streak` à zéro; toute update remet les misses à zéro. Pour les suspects, aucun des deux streaks lifecycle ne change sur un Fast accepté sans update, et `tracker_suspect_miss_frozen_total` est incrémenté. À `fast_tentative_max_misses`, TENTATIVE devient PENDING avec `DEMOTED`, raison `miss_streak`. Slow accepté absent remet `fast_match_streak` à zéro; Slow trouvé/rejeté ne le remet pas. Les misses Slow ne comptent pas.
 
-Un rapport Fast sur TENTATIVE marque `fast_suspect` et son timestamp une fois, sans événement ni LOST; il reste flouté. NCC ne l’efface pas. Slow accepté qui le trouve efface le flag. Si l’âge dépasse `fast_suspect_timeout_s`, DEMOTED vers PENDING, raison `suspect_timeout`, flag effacé. PENDING suspect ne peut pas être promu. TTL s’applique aussi à TENTATIVE. Config provisoire min=3, misses=2, timeout=0.5 s (calibration L7.1); min/max >=1 et timeout < lost_after_s.
+Un rapport Fast sur TENTATIVE marque `fast_suspect` et son timestamp une fois, sans événement ni LOST; il reste flouté. NCC ne l’efface pas. Slow accepté qui le trouve efface le flag. Si l’âge dépasse `fast_suspect_timeout_s`, DEMOTED vers PENDING, raison `suspect_timeout`, flag effacé. PENDING suspect ne peut pas être promu. TTL s’applique aussi à TENTATIVE. Le correctif ne change pas `tick_and_expire` : un suspect gelé reste soumis au TTL courant et peut expirer selon les règles actuelles; ARB-16/`expire_at` sera livré en L5.1b. Config provisoire min=3, misses=2, timeout=0.5 s (calibration L7.1); min/max >=1 et timeout < lost_after_s.
 
 **Fichiers :** `main.py`, `mask.py`, `tracker.py`, `registry.py`, `lifecycle.py`, `models.py`, `config.py`, `config.yaml`.
-**Validation :** py_compile, config valide/invalide, simulation de transitions; run réel avant clôture.
+**Statut L5.1T/L5.1c (2026-12-19) :** Implémenté avec vérifications synthétiques et statiques; aucun run complet/pipeline ou validation visuelle n’est revendiqué. Voir les détails et les gates restants sous L5.1c.
 
 #### L5.1b — Échéance ARB-16
 
@@ -355,17 +411,17 @@ ne gouverne pas la purge d’un masque déjà `LOST`; celle-ci reste fondée sur
 
 #### L5.1c — Contrat A6.2 et TS-1/TS-2; streak Fast
 
-**Portée complémentaire (arbitrage 2-ter, non implémenté) :** l’échec NCC sur un masque suspect doit le laisser `TENTATIVE`/suspect et préserver ses streaks; ce comportement reste à implémenter et valider ici, en cohérence avec L5.1T.
+**Statut / mise en œuvre (2026-12-19) :** l’arbitrage 2-ter est implémenté dans `tracker/tracker.py::Tracker.apply_fast_detections`. Tous les cas de Fast accepté sans mise à jour gèlent les streaks lifecycle si le masque est TENTATIVE ou `fast_suspect`; le compteur `tracker_suspect_miss_frozen_total` est incrémenté. Le masque demeure TENTATIVE et flouté et ne quitte la suspicion que par `fast_suspect_timeout_s` ou Slow. Les streaks worker ne sont pas gelés.
 
-Décider et traiter les sentinelles/fallback de timestamp Fast selon TS-1/TS-2; aucune valeur
-numérique de repli ne remplace `None`, une opération nécessitant un timestamp absent est ignorée
-et comptée par opération. La grâce par masque d’A6.2 est appliquée en L4.2 avec le drain et le
-lifecycle ARB-14, et non anticipée dans ce sous-lot.
+TS-2 est appliqué : `template_capture_frame_ts` vaut `None` par défaut dans `core/mask.py::Mask` et `core/mask.py::FastMaskView`; les gardes de `threads/fast_track_thread.py::FastTrackThread._worker` utilisent `is not None`, l’absence signifie âge infini/aucun rafraîchissement et est comptée par `fast_template_age_missing_ts_total`. `created_frame_ts`, `last_matched_tick_frame_ts` et `last_seen_detect_frame_ts` sont requis sans défaut; `tracker/registry.py::MaskRegistry.create` et `core/mask.py::Mask.to_fast_view` les fournissent. `main.py::main` utilise `last_detected_ts: Optional[float] = None` avec contrôle explicite avant application Fast.
+**Nomenclature des métriques Fast (décision 2026-12-19) :** tous les identifiants de métriques `F_*` de `threads/fast_track_thread.py::FastTrackThread` sont renommés selon le schéma unique `fast_*`, probes, notes, gauges et compteurs compris; les compteurs de `FastTrackThread.give_frame_and_views` et `FastTrackThread.reset_from_snapshot` ainsi que les métriques de `FastTrackThread._worker` sont inclus. Les durées de timers déjà en `fast_*` restent inchangées. Le filtre `bench/bench.py::BenchRegistry._is_fast_probe` et `bench/bench.py::BenchRegistry.snapshot_fast` reste inchangé : `_is_fast_probe` ne retient que le préfixe réservé `fastC_` (`_FAST_PROBE_PREFIXES = ("fastC_",)`). Le mode JSONL writer `fast` consomme `snapshot_fast`; aucun émetteur `fastC_*` n’a été trouvé dans les sources fournies et aucun code n’alimente actuellement ce canal. La phase 2 décidera de conserver `fastC_` comme point d’extension ou de le supprimer. Les nouveaux `fast_*` issus de cette passe ne sont pas pris dans ce filtre (comme les anciens `F_*` ne l’étaient pas); ils ne changent pas de canal par effet de préfixe. Les jauges pointées `fast_snap._ncc_v_gate` et `fast_snap._ncc_refresh_gate` dans `threads/fast_track_thread.py::FastTrackThread` sont délibérément laissées telles quelles jusqu’à la phase 2, où elles seront alignées sur `<module>_<objet>_<cause>`. Aucun nom `fast_*` existant n’entre en collision avec les 30 noms proposés.
 
-Les streaks `bypass_streak` et `of_fail_streak` sont préservés entre snapshots par `threads/fast_track_thread.py::FastTrackThread.reset_from_snapshot`; `threads/fast_track_thread.py::FastTrackThread._worker` peut donc continuer le streak et produire `bypass_streak_exhausted`. Vérification statique/synthétique, sans run pipeline. Le contrat `last_detected_ts` et ses timestamps sans fallback restent à finaliser en L5.1c.
+`threads/fast_track_thread.py::FastTrackThread.reset_from_snapshot` fusionne les UID présents, conserve leurs streaks `of_fail_streak`/`bypass_streak` et `stale`, purge les UID absents, et ne remet à zéro ces streaks que lorsque `last_detected_frame_ts` change (Slow). UID nouveau: streaks zéro. Sans contexte, le reset d’un UID est ignoré et `fast_snapshot_reset_missing_ctx_total` compte le cas; aucun fallback `perf_counter` n’est utilisé. Le premier-frame init du worker conserve aussi l’état fusionné.
+
+L5.1T/L5.1c est livré sur validations py_compile et synthétiques/statique uniquement; aucun run pipeline ni validation visuelle n’est revendiqué. La grâce A6.2 demeure en L4.2 avec le drain et le lifecycle ARB-14. `tick_and_expire` n’est pas changé; le suspect gelé reste sujet au TTL existant et expire selon les règles actuelles, avant la migration `expire_at` de L5.1b. **À la clôture de L5.1c, re-vérifier la migration des sentinelles** et les call sites de timestamp sur les fichiers effectifs d’intégration.
 **Fichiers :** main.py, tracker/registry.py, tracker/models.py, core/mask.py, bench/bench.py,
 bench/lifecycle.py, bench/frame_dumper.py, bench/jsonl_writer.py.
-**Dépendances :** L4.1, L5.1c, L2.2; event_frame_id final obligatoire; Fast proposeur et main écrivain unique.
+**Dépendances :** L4.1, L5.1b, L2.2; event_frame_id final obligatoire; Fast proposeur et main écrivain unique. L5.1T/L5.1c est livré par patch; la validation pipeline/visuelle de clôture reste à réaliser.
 **Checklist visuelle :** grâce par masque A6.2, transitions lifecycle ARB-14, FIFO gardant CREATED+CONFIRMED,
 REMOVED unique avec raisons visibles (motifs définis ici), frame dumper exacte.
 **Tâches :** déclarer/calibrer `unconfirmed_max_slow_gap_s=1.0`, activer C5 et vérifier la cohérence
@@ -604,7 +660,7 @@ Dans `bench/lifecycle.py`, `DetectionRecord.frame_id` devient `source_frame_id`;
 | `a1_freeze_total`                | compteur     | Incrémente une fois quand l’âge atteint ou dépasse `max_slow_age_s` (`>=`).   |
 | `a1_resume_total`                | compteur     | Une incrémentation au premier résultat Slow accepté après un gel A1 observé.  |
 
-**Point ouvert L5.1c / TS-1 :** `main.py` conserve le fallback `last_detected_ts = 0.0` (hérité de L4.1). L5.1a évite désormais `apply_fast_detections` avant le premier Slow accepté; L5.1c remplace le fallback par le contrat TS-1/TS-2 (`None`, aucune valeur numérique de repli). La grâce par masque A6.2 est intégrée en L4.2 avec lifecycle/drain.
+**État L5.1T/L5.1c (2026-12-19) :** `main.py::main` utilise désormais `last_detected_ts = None` et vérifie explicitement son absence avant `Tracker.apply_fast_detections`. Aucun fallback temporel numérique. La grâce A6.2 reste en L4.2 avec lifecycle/drain. L5.1b reste ouvert; `tick_and_expire` et sa règle d’échéance n’ont pas été modifiés.
 
 ### L6.1
 
@@ -746,7 +802,7 @@ Statut L1.1 : clos; les trois reliquats temporels de `main.py::main` sont migré
     supprime; cohérence de paramètres, pas une sécurité du flou. - **Activation** : **L4.2** (reportée avec ARB-14) - **Emplacement** : `TrackerConfig.__post_init__` - **C6** - **Formule normative** : `lost_after_s <= fast_max_drift_s + fast_lost_after_s` - **Garantie** : Borne la durée de vie maximale sans Slow, conformément à l’échéance combinée ARB-16. Valeurs actuelles : `1.2 <=
 1.7`, donc cohérentes. - **Activation** : **L1.2** - **Emplacement** : `TrackerConfig.__post_init__`
 
-                                                    C4 et C5 sont reportées car elles ne doivent pas changer le comportement en L1.2 : chacune entre avec le code qu’elle protège (recalage en L7.1; garde-fou lifecycle des non-confirmés en L4.2). En L1.2, conserver provisoirement dans `build_runtime_config` la règle `dt_cap >= capture_gap_s`; retirer cette règle en L7.1 lorsque C4 est activée. C2+C4 impliquent `dt_cap > capture_gap_s`. Les validations locales de `TrackerConfig` restent exécutables lorsque ce seul objet est construit, notamment en tests et bench.
+                                                                C4 et C5 sont reportées car elles ne doivent pas changer le comportement en L1.2 : chacune entre avec le code qu’elle protège (recalage en L7.1; garde-fou lifecycle des non-confirmés en L4.2). En L1.2, conserver provisoirement dans `build_runtime_config` la règle `dt_cap >= capture_gap_s`; retirer cette règle en L7.1 lorsque C4 est activée. C2+C4 impliquent `dt_cap > capture_gap_s`. Les validations locales de `TrackerConfig` restent exécutables lorsque ce seul objet est construit, notamment en tests et bench.
 
   - **Validation source / action de vérification :** En L1.2, vérifier chaque formule, opérateur strict/non strict, lot et emplacement avec tests positifs/négatifs incluant les frontières; C1 doit vérifier strictement `1.2 > 0.5` pour les valeurs du YAML actuel, distinguer C2 croisée des contrôles propres à `TrackerConfig`, et couvrir les valeurs/defaults de la table de mapping. Aucune exécution de ces tests n’est attestée par l’audit.
 
@@ -920,7 +976,7 @@ P06, P08/P08.1, réactivation coordonnée du reload et reconstruction des objets
   - **Références de code / preuve source :** threads/detect_thread.py:DetectThread.\_worker, L47–60 — Polling sleep(0.001) confirmé et reconnu au plan comme sujet P08; aucune mesure CPU/ordonnancement présente pour décider s’il faut remplacer par notification.
   - **Validation source / action de vérification :** Exécuter une vérification ciblée de « Mesurer le polling actif Slow et choisir notification après profilage » et conserver commande, résultat et données de test; aucune exécution n’est attestée par l’audit.
 
-## Journal de mise à jour documentaire (étapes 1 à 14)
+## Journal de mise à jour documentaire (étapes 1 à 16)
 
 1. **L1.1/P05.2** — Ancien : P05.2 non conforme et audit temporel à faire; L1.1 avec réserves/reliquats. Nouveau : base `perf_counter()` commune vérifiée sans réserve sur cv2/dxcam/mss/wgc, `frame_ts` inchangé jusqu’à la sortie; P05.2 clos et tâche d’horloge WGC retirée.
 2. **L1.3** — Ancien : lot absent. Nouveau : contrat frame RGB déclaratif (inchangé) et `frame_ts`; résolution source annoncée uniformément, référence `screen.*`; validation centralisée, rejet avant publication, ID stable, streak corrigé, arrêt invalide distinct (`stop_reason=invalid_frame`) des erreurs source (`max_errors`), journal au premier écart/changement de cause; ring laissé à L7.2.
@@ -935,10 +991,11 @@ P06, P08/P08.1, réactivation coordonnée du reload et reconstruction des objets
 11. **L6/L7 et suites** — ajouté les reliquats voile sûreté, géométrie template/flou et cleanup dumper; ajusté les prochaines étapes et références de code.
 12. **L1.1 et synthèses d’état** — migré dans `main.py::main` les trois comparaisons résiduelles (deux appels comptés avec `Tracker.negative_dt_counter`, un appel pur); clôturé L1.1 sans run réel. Aligné L2.1b sur la preuve synthétique seulement, ajouté l’arbitrage de priorité Slow/Fast au cycle et corrigé les synthèses L1.1/L1.3/L2.0/L2.1b/L5.1a.
 13. **Arbitrage temporel L1.1 (2026-12-18)** — décision utilisateur close : changement assumé de `>` à `>=` dans les trois sites migrés de `main.py::main`, conformément à `core/timebase.py::is_elapsed` et `core/timebase.py::is_elapsed_counted`; effet à l’égalité explicité (un tick plus tôt), accepté pour une règle commune et privacy-safe.
-
 14. **Références de code et état des lots clos (2026-12-18).** Réécriture des références dans les fiches closes au format `module::fonction` / `module::Classe.methode` avec ancre concise lorsque nécessaire; retrait des numéros de ligne dans les fiches réécrites; références aux fichiers absents des sources de vérité signalées « (non revérifié, fichier non fourni) ». Ajout de la validation utilisateur du 18/12/2026 sans régression après migration L1.1 et actualisation de L2.0 pour le compteur `registry_mark_matched_missing_ts_total`, sans prétendre qu’il a été déclenché. Tableau/synthèse de clôture aligné; lots de phase 2 laissés ouverts.
-
 15. **L1.2/L5.1a (2026-12-18).** Remplacé les références de la fiche L1.2 par les modules/configurations vérifiés (`build_runtime_config`, `ConfigError`, `RuntimeConfig`, validations Capture/Tracker et `main.py::main`), documenté C1/C2/C3/C6, la contrainte provisoire `dt_cap >= capture_gap_s`, les configurations frozen, le hot reload gelé et FastTrackConfig reportée à L8.2; retiré les références `Tracker.apply_fast_detections` et `FastTrackThread._worker` de cette fiche. L5.1a reste clos sur confidentialité/ARB-12; ajouté le type non-Optional de `FastMaskView.template` comme reliquat fermé de l’arbitrage 1. L’arbitrage 2-ter reste non implémenté et est affecté aux périmètres L5.1T/L5.1c. Lots ouverts hors périmètre laissés inchangés.
+16. **L5.1a — garde de template au registry (2026-12-18).** Documenté la validation fail-fast `np.ndarray` de `tracker/registry.py::MaskRegistry.create` (TypeError avant mutation d’état); le refus Tracker avec `tracker_create_missing_template_total` reste la première ligne de défense. Conservé le worker comme garde défensive et noté que `core/mask.py::Mask.to_fast_view` n’est pas validé (option c non retenue). Audité les appels `create` trouvés dans les fichiers Python uploadés et générés; `tracker.py` uploadé (sans suffixe) conserve un ancien appel sans argument `template` et sans garde (incompatible avec la signature obligatoire), tandis que les variantes `tracker_4.py`/`tracker_5.py` et `tracker.py` généré refusent `None` avant l’appel. Aucun test uploadé appelant directement `create` n’a été trouvé.
+17. **L5.1T/L5.1c (2026-12-19).** Implémenté l’arbitrage 2-ter (streaks lifecycle gelés pour suspect Fast sans update, compteur tracker dédié, worker streaks poursuivent normalement), fusion d’état `reset_from_snapshot` selon évolution Slow, TS-2 (`None` explicite pour timestamp template; timestamps lifecycle requis sans défaut), compteurs d’absence timestamp et garde `main` avant application Fast. `tick_and_expire` et L5.1b restent inchangés. Validation synthétique/statique et `py_compile`; pas de run complet ni visuel. Re-vérifier la migration des sentinelles lors de la clôture L5.1c. La décision de nomenclature Fast distingue le canal `fastC_` (aucun émetteur; maintien comme extension ou suppression à décider en phase 2) des jauges `fast_snap._ncc_v_gate` et `fast_snap._ncc_refresh_gate`, laissées inchangées jusque-là avant alignement sur `<module>_<objet>_<cause>`.
+18. **Nomenclature Fast et harmonisation phase 2 (2026-12-19).** Renommés les 30 identifiants métriques `F_*` de `threads/fast_track_thread.py::FastTrackThread._worker` en `fast_*`, sondes incluses, sans modifier `bench/bench.py::BenchRegistry._is_fast_probe` ni `bench/bench.py::BenchRegistry.snapshot_fast`; le canal `fastC_` (consommé par le mode JSONL writer `fast`) n’a actuellement aucun émetteur, son maintien comme extension ou sa suppression est à décider en phase 2. Les jauges `fast_snap._ncc_v_gate` et `fast_snap._ncc_refresh_gate` restent inchangées jusque-là, puis seront alignées sur `<module>_<objet>_<cause>`. Ajouté en phase 2 l’inventaire des familles métriques hors convention; pas de normalisation globale effectuée.
 
 ## 5. Après refacto
 
