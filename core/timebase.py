@@ -36,6 +36,16 @@ class NegativeDtCounter:
             return self._total
 
 
+def is_elapsed_counted(now_ts: float, ref_ts: float, duration_s: float, counter: NegativeDtCounter) -> bool:
+    """Return whether ``now - ref >= duration``; count negative deltas on the injected instance.
+
+    Never creates a counter.
+    """
+    if now_ts - ref_ts < 0:
+        counter.increment()
+    return is_elapsed(now_ts, ref_ts, duration_s)
+
+
 class MissingTimestampCounter:
     """Thread-safe, instance-owned counter for updates skipped without frame_ts."""
 

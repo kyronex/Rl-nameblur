@@ -11,8 +11,8 @@ from typing import Optional, Tuple
 
 import numpy as np
 from capture.base import CaptureSource, GrabResult, GrabStatus
+from capture.config import CaptureConfig
 from bench import bench
-from config import cfg
 
 log = logging.getLogger("threads.capture_thread")
 
@@ -24,6 +24,10 @@ class FrameContext:
     frame: np.ndarray
 
     def __post_init__(self) -> None:
+        if not isinstance(self.frame, np.ndarray):
+            raise TypeError(f"FrameContext.frame must be numpy.ndarray, got {type(self.frame).__name__}")
+        if type(self.frame_id) is not int:
+            raise TypeError(f"FrameContext.frame_id must be int, got {type(self.frame_id).__name__}")
         if self.frame.flags.writeable:
             raise ValueError("FrameContext.frame must be read-only")
         if self.frame_id < 0:
@@ -43,10 +47,12 @@ class CaptureThread:
     horodatage dans la source et gestion des erreurs consécutives)."""
 
     def __init__(self, source: CaptureSource, target_fps: int, max_consecutive_errors: int,
-                 expected_resolution: Tuple[int, int]) -> None:
+                 expected_resolution: Tuple[int, int], capture_config: CaptureConfig,
+                 frame_dumper_enabled: bool, frame_ring_size: int) -> None:
         if max_consecutive_errors < 1:
             raise ValueError(f"max_consecutive_errors doit être >= 1 (reçu {max_consecutive_errors})")
         self._source: CaptureSource = source
+        self._capture_config = capture_config
         self._expected_resolution = expected_resolution
         self._initial_result: Optional[GrabResult] = None
         self._target_fps: int = target_fps
@@ -59,16 +65,15 @@ class CaptureThread:
         self.stop_reason: Optional[str] = None
         self._max_consecutive_errors: int = max_consecutive_errors
 
-        ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
-        self._ring_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)
-        self._frame_ring: Optional[deque] = (deque(maxlen=ring_size) if self._ring_enabled else None)
+        self._ring_enabled = frame_dumper_enabled
+        self._frame_ring: Optional[deque] = (deque(maxlen=frame_ring_size) if self._ring_enabled else None)
 
     def start(self) -> None:
         self._source.start(target_fps=self._target_fps)
         announced = self._source.resolution
         if announced is None:
             # Async sources (DXCam/WGC) announce actual size with their first frame.
-            deadline = time.perf_counter() + cfg.get("capture.probe_timeout_s", 3.0)
+            deadline = time.perf_counter() + self._capture_config.probe_timeout_s
             while announced is None and time.perf_counter() < deadline:
                 result = self._source.grab()
                 if result.status is GrabStatus.CLOSED:

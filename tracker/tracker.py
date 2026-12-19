@@ -28,12 +28,19 @@ class Tracker:
         self._missing_ts_log_lock = threading.Lock()
         self._missing_ts_warning_emitted = False
         self.registry = MaskRegistry(self.cfg, self.negative_dt_counter, self.missing_ts_counter)
+        self._slow_blur_zones = []
         self.associator = Associator(self.cfg)
         self._cfg_version = _global_cfg.version
 
     # ───────────────────────────────────────────────
     #  API PUBLIQUE
     # ───────────────────────────────────────────────
+
+    def take_slow_blur_zones(self) -> list:
+        """Return and clear one-shot blur zones from the latest Slow apply call."""
+        zones = self._slow_blur_zones
+        self._slow_blur_zones = []
+        return zones
 
     def apply_slow_detections(self, frame: np.ndarray, detections: list,detected_frame_ts: float = None) -> tuple:
         """
@@ -42,6 +49,7 @@ class Tracker:
         Returns: (matched_uids, created_uids)
         """
         with bench.timer("tracker_apply_slow_detections_ms"):
+            self._slow_blur_zones = []
             if detected_frame_ts is None:
                 self._skip_missing_frame_ts("apply_slow_detections")
                 return set(), set()
@@ -100,7 +108,11 @@ class Tracker:
             created_uids = set()
             for det_idx in unmatched_dets:
                 det = det_objects[det_idx]
-                mask = self.registry.create(det.rect, event_frame_id=det.source_frame_id, source=det.source, detected_frame_ts=detected_frame_ts, last_detected_frame_id=det.source_frame_id, created_frame_id=det.source_frame_id)
+                if det.template is None:
+                    bench.count("tracker_create_missing_template_total")
+                    self._slow_blur_zones.append(det.rect)
+                    continue
+                mask = self.registry.create(det.rect, event_frame_id=det.source_frame_id, source=det.source, detected_frame_ts=detected_frame_ts, template=det.template, last_detected_frame_id=det.source_frame_id, created_frame_id=det.source_frame_id)
                 if mask is None:
                     continue
                 if det.phash is not None:

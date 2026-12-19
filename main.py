@@ -25,6 +25,7 @@ from capture.base     import CaptureSourceNotFound
 from threads                 import CaptureThread, DetectThread, FastTrackThread, SendThread
 from threads.capture_thread import FrameWaitStatus
 
+from core.timebase           import is_elapsed, is_elapsed_counted
 from core.mask_manager       import draw_debug, pad_rect
 from core.blur               import apply_blur
 from core.mask               import MaskState
@@ -82,10 +83,14 @@ def main(hooks=None):
     # ═══════════════════════════════════════════════════════
     #  LANCEMENT
     # ═══════════════════════════════════════════════════════
+    frame_dumper_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)
+    frame_ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
     capturer = CaptureThread(
         source=_source, target_fps=CAPTURE_FPS,
         max_consecutive_errors=capture_cfg.max_consecutive_errors,
         expected_resolution=(capture_cfg.screen_w, capture_cfg.screen_h),
+        capture_config=capture_cfg, frame_dumper_enabled=frame_dumper_enabled,
+        frame_ring_size=frame_ring_size,
     )
     try:
         capturer.start()
@@ -95,7 +100,7 @@ def main(hooks=None):
 
     # ── Frame Dumper
     frame_dumper = None
-    if cfg.get("debug.bench.frame_dumper.enabled", False):
+    if frame_dumper_enabled:
         frame_dumper = FrameDumperWriter(capturer, bench._session_id)
         frame_dumper.start()
 
@@ -188,11 +193,13 @@ def main(hooks=None):
                                 views = [m.to_fast_view() for m in snapshot]
                                 fast_tracker.give_frame_and_views(ctx, views, slow_generation)
                     updated_uids = set()
+                    one_shot_blur_zones = []
                     # ── 3. Slow detect ──
                     with bench.timer("main_slow_poll_ms"):
                         slow_result = detector.get_result()
                     if (last_slow_frame_ts is not None and not a1_is_frozen
-                            and ctx.frame_ts - last_slow_frame_ts > runtime.tracker.max_slow_age_s):
+                            and is_elapsed_counted(ctx.frame_ts, last_slow_frame_ts,
+                                                  runtime.tracker.max_slow_age_s, tracker.negative_dt_counter)):
                         bench.count("a1_freeze_total")
                         a1_is_frozen = True
                     slow_updated = False
@@ -202,7 +209,8 @@ def main(hooks=None):
                         result_frame_ts = slow_result.ctx.frame_ts
                         if last_slow_frame_ts is not None and result_frame_ts <= last_slow_frame_ts:
                             bench.count("slow_result_nonmonotonic_total")
-                        elif ctx.frame_ts - result_frame_ts > runtime.tracker.max_slow_age_s:
+                        elif is_elapsed_counted(ctx.frame_ts, result_frame_ts,
+                                                   runtime.tracker.max_slow_age_s, tracker.negative_dt_counter):
                             bench.count("slow_result_stale_total")
                         else:
                             slow_updated = True
@@ -235,6 +243,7 @@ def main(hooks=None):
                                 slow_result.ctx.frame, dets, slow_result.ctx.frame_ts
                             )
                             updated_uids |= matched | created
+                            one_shot_blur_zones = tracker.take_slow_blur_zones()
                     if slow_updated:
                         for mask in tracker.all_masks():
                             if mask.uid not in updated_uids:
@@ -297,7 +306,8 @@ def main(hooks=None):
                     for mask in tracker.all_masks():
                         if (mask.state == MaskState.TENTATIVE and mask.fast_suspect
                                 and mask.fast_suspect_since_frame_ts is not None
-                                and ctx.frame_ts - mask.fast_suspect_since_frame_ts > runtime.tracker.fast_suspect_timeout_s):
+                                and is_elapsed(ctx.frame_ts, mask.fast_suspect_since_frame_ts,
+                                                  runtime.tracker.fast_suspect_timeout_s)):
                             mask.transition("suspect_timeout", ctx.frame_ts, ctx.frame_ts, ctx.frame_id, reason="suspect_timeout")
                             bench.count("fast_suspect_cleared_total")
                     # ── 4. Tick (predict + TTL + purge) ──
@@ -325,7 +335,7 @@ def main(hooks=None):
                         np.copyto(buf, frame)
 
                     with bench.timer("main_blur_ms"):
-                        apply_blur(frame, buf, blur_zones)
+                        apply_blur(frame, buf, blur_zones + one_shot_blur_zones)
                         if debug_draw:
                             draw_debug(buf, blurred_masks)
 

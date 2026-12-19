@@ -304,7 +304,8 @@ class FastTrackThread:
                     # ── 4b. Phase NCC + fallback stale ──
                     with bench.timer("fast_ncc_total_ms"):
                         for v, last_state, candidate_rect, of_succeeded in of_outcomes:
-                            if last_state.get("of_fail_streak", 0) >= OF_FAIL_STREAK_STALE:
+                            if (last_state.get("of_fail_streak", 0) >= OF_FAIL_STREAK_STALE
+                                    and not v.fast_suspect):
                                 last_state["stale"] += 1
                                 if last_state["stale"] > max_stale:
                                     bench.count("fast_of_streak_expire_total")
@@ -322,7 +323,7 @@ class FastTrackThread:
                                     _tpl_age_ms = float("inf")
                                 _of_healthy = of_succeeded and last_state.get("of_fail_streak", 0) == 0
                                 _needs_resync = _tpl_age_ms >= snap.template_refresh_ms
-                                if _of_healthy and not _needs_resync:
+                                if _of_healthy and not _needs_resync and not v.fast_suspect:
                                     # Bypass : on fait confiance au rect OF, aucun matchTemplate.
                                     ncc_bypassed = True
                                     bench.count("F_ncc_bypass_total")
@@ -336,6 +337,8 @@ class FastTrackThread:
                                     if v.template_capture_frame_ts > 0:
                                         bench.probe("F_template_age_ms", _tpl_age_ms)
                             else:
+                                # Défensif : FastMaskView.template est garanti non-None.
+                                # Garder le score à 0.0; cela reste un échec NCC, sans relaxation.
                                 ncc_rect, score = None, 0.0
                             if ncc_rect is not None:
                                 # ── Vélocité inter-tick : centre(ncc_rect) − centre(last_state["rect"]) / dt ──

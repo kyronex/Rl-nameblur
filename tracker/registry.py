@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 from typing import Dict, List, Optional
+import numpy as np
 from core.mask import Mask, MaskState
 from tracker.models import TrackerConfig
 from bench import bench
@@ -46,7 +47,9 @@ class MaskRegistry:
         self._masks[mask.uid] = mask
         return mask
 
-    def create(self, rect: tuple, event_frame_id: int, detected_frame_ts: float, source: str = "slow", **kwargs) -> Mask:
+    def create(self, rect: tuple, event_frame_id: int, detected_frame_ts: Optional[float], template: np.ndarray, source: str = "slow", **kwargs) -> Optional[Mask]:
+        if not isinstance(template, np.ndarray):
+            raise TypeError(f"MaskRegistry.create.template must be numpy.ndarray, got {type(template).__name__}")
         with self._lock:
             if detected_frame_ts is None:
                 self.missing_ts_counter.increment()
@@ -66,6 +69,7 @@ class MaskRegistry:
                 last_detected_rect=rect,
                 last_detected_frame_ts=detected_frame_ts,
                 last_source=source,
+                template=template,
                 confidence=kwargs.pop("confidence", 1.0),
                 confirm_after=self.cfg.confirm_after,
                 lost_after_s=(self.cfg.fast_lost_after_s if source == "fast" else self.cfg.lost_after_s),
@@ -87,7 +91,7 @@ class MaskRegistry:
             return self._masks.pop(uid, None)
 
     # ── mise à jour post-match ────────────────────────────
-    def mark_matched(self,uid: int,ts: float,event_frame_id: int,detected_frame_ts: float = None,source: str = "unknown") -> None:
+    def mark_matched(self,uid: int,ts: Optional[float],event_frame_id: int,detected_frame_ts: Optional[float] = None,source: str = "unknown") -> None:
         with self._lock:
             mask = self._masks.get(uid)
             if mask is None:
@@ -95,6 +99,7 @@ class MaskRegistry:
             if ts is None or detected_frame_ts is None:
                 self.missing_ts_counter.increment()
                 bench.gauge("missing_ts_total", self.missing_ts_counter.total)
+                bench.count("registry_mark_matched_missing_ts_total")
                 return
             _frame_ts = detected_frame_ts
             if source == "fast":

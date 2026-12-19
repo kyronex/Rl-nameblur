@@ -42,7 +42,7 @@ class FastMaskView:
     """
     uid:              int
     rect:             tuple
-    template:         Optional[np.ndarray]
+    template:         np.ndarray
     last_detected_frame_ts: float
     vx:               float
     vy:               float
