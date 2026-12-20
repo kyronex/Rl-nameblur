@@ -62,7 +62,7 @@ class FastTrackThread:
         self._prev_gray = None
         self._last_known = {} # {uid: {"rect": rect, "stale": int, "ts": float, "vx_f": float, "vy_f": float}}
         self._templates = {}  # worker-local {uid: (read-only/replacement template, capture_ts)}
-        self._last_processed_ts = -1.0
+        self._last_processed_ts: Optional[float] = None
         # Lifecycle
         self._running = False
         self._thread: Optional[threading.Thread] = None
@@ -76,7 +76,7 @@ class FastTrackThread:
         # Reset state au démarrage
         self._prev_gray = None
         self._last_known = {}
-        self._last_processed_ts = -1.0
+        self._last_processed_ts = None
         self._new_frame_event.clear()
 
         self._running = True
@@ -238,7 +238,7 @@ class FastTrackThread:
                 frame = ctx.frame
                 frame_ts = ctx.frame_ts
                 frame_id = ctx.frame_id
-                if frame_ts <= self._last_processed_ts:
+                if self._last_processed_ts is not None and frame_ts <= self._last_processed_ts:
                     bench.count("fast_frame_dropped_dedup_total")
                     continue
                 self._last_processed_ts = frame_ts
@@ -357,6 +357,8 @@ class FastTrackThread:
                                     if v.template_capture_frame_ts is not None:
                                         bench.probe("fast_template_age_ms", _tpl_age_ms)
                             else:
+                                # Garde d’fensive : ne devrait jamais se déclencher; Tracker.apply_slow_detections refuse les templates absents (tracker_create_missing_template_total) et MaskRegistry.create lève TypeError.
+                                bench.count("fast_missing_template_total")
                                 ncc_rect, score = None, 0.0
                             if ncc_rect is not None:
                                 # ── Vélocité inter-tick : centre(ncc_rect) − centre(last_state["rect"]) / dt ──

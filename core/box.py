@@ -13,7 +13,7 @@ class Box:
     h: int
     scores: dict = field(default_factory=dict)
     template: Optional[np.ndarray] = field(default=None, repr=False)
-    template_capture_frame_ts: float = 0.0
+    template_capture_frame_ts: Optional[float] = None
     signature: Optional[dict] = field(default=None, repr=False)
 
     @property
