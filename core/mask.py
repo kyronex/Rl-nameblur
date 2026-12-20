@@ -27,7 +27,7 @@ class MaskKinematics:
     """Sous-objet cinematique FAST d'un Mask — resoud le conflit slow/fast (B-05d Axe 2-b).
     - slow (vx, vy, vw, vh, last_slow_frame_ts) RESTE sur Mask.
     - fast ecrit UNIQUEMENT dans ce sous-objet.
-    - last_fast_frame_ts est mis a jour quand NCC confirme ET ncc_v_gate >= 0.55 (LOT 4a-1).
+    - last_fast_frame_ts est actualisé lors d’une mise à jour Fast qualifiante, avec le timestamp de la frame Fast traitée; un échec NCC ne produit pas de mise à jour (2-ter).
     Le slow ne write JAMAIS dans fast_kin.
     """
     vx_f:         float = 0.0
@@ -141,8 +141,6 @@ class Mask:
     lost_since_detect_frame_ts:      Optional[float]= None
 
     confirm_after:      int            = field(default=1, repr=False)
-    lost_after_s:       float          = field(default=1.0, repr=False)
-    expire_after_lost_s: float         = field(default=10.0, repr=False)
     hash_history_max:   int            = field(default=5, repr=False)
 
     hash_history:       Deque[int]     = field(init=False)

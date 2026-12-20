@@ -123,7 +123,7 @@ def apply_detection(mask, new_rect, detect_ts, source, config, vx_f=0.0, vy_f=0.
                     mask.vh = raw_vh
                     bench.probe("motion_velocity_pps", (raw_vx ** 2 + raw_vy ** 2) ** 0.5)
         elif source == "fast":
-            mask.fast_kin = MaskKinematics(vx_f=vx_f,vy_f=vy_f)
+            mask.fast_kin = MaskKinematics(vx_f=vx_f,vy_f=vy_f,last_fast_frame_ts=detect_ts)
             mask.last_fast_rect = new_rect
         # ── EMA smoothing ──
         alpha = config.smooth_alpha

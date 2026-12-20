@@ -48,6 +48,8 @@ class MaskRegistry:
         return mask
 
     def create(self, rect: tuple, event_frame_id: int, detected_frame_ts: Optional[float], template: np.ndarray, source: str = "slow", **kwargs) -> Optional[Mask]:
+        if source != "slow":
+            raise ValueError(f"MaskRegistry.create only supports source='slow', got {source!r}")
         if not isinstance(template, np.ndarray):
             raise TypeError(f"MaskRegistry.create.template must be numpy.ndarray, got {type(template).__name__}")
         with self._lock:
@@ -72,7 +74,6 @@ class MaskRegistry:
                 template=template,
                 confidence=kwargs.pop("confidence", 1.0),
                 confirm_after=self.cfg.confirm_after,
-                lost_after_s=(self.cfg.fast_lost_after_s if source == "fast" else self.cfg.lost_after_s),
                 hash_history_max=self.cfg.hash_history_max,
                 state=initial_state,
                 frames_matched=1,
@@ -120,7 +121,7 @@ class MaskRegistry:
     def tick_and_expire(self,ts: float,event_frame_id: int,updated_uids: set = None,detected_frame_ts: float = None) -> List[Mask]:
         """
          Cycle de vie temporel (B-04) :
-          - mask non-matché depuis > lost_after_s         → état LOST
+          - mask non-matché depuis les délais slow et Fast configurés → état LOST
           - mask LOST depuis > expire_after_lost_s        → purge
         """
         with self._lock:
@@ -139,6 +140,8 @@ class MaskRegistry:
                 updated_uids = set()
             expired: List[Mask] = []
             expire_after_lost_s = self.cfg.expire_after_lost_s
+            lost_after_s = self.cfg.lost_after_s
+            fast_lost_after_s = self.cfg.fast_lost_after_s
             for mask in list(self._masks.values()):
                 is_matched_this_tick = mask.uid in updated_uids
 
@@ -147,7 +150,13 @@ class MaskRegistry:
                     if mask.state in (MaskState.PENDING, MaskState.TENTATIVE, MaskState.CONFIRMED):
                         if ts < mask.last_matched_tick_frame_ts:
                             self.negative_dt_counter.increment()
-                        if is_elapsed(ts, mask.last_matched_tick_frame_ts, mask.lost_after_s):
+                        slow_ref = (mask.last_slow_frame_ts if mask.last_slow_frame_ts is not None
+                                    else mask.continuity_ref_frame_ts)
+                        last_fast = mask.fast_kin.last_fast_frame_ts
+                        slow_stale = is_elapsed(ts, slow_ref, lost_after_s)
+                        fast_stale = (last_fast is None
+                                      or is_elapsed(ts, last_fast, fast_lost_after_s))
+                        if slow_stale and fast_stale:
                             mask.transition("missing", ts, detected_frame_ts=detected_frame_ts, event_frame_id=event_frame_id)
                             bench.count("registry_lost_total")
 
