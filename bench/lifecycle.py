@@ -13,8 +13,7 @@ class LifecycleEvent(str, Enum):
     DEMOTED   = "DEMOTED"
     LOST      = "LOST"
     REVIVE    = "REVIVE"
-    EXPIRED   = "EXPIRED"
-    EVICTED   = "EVICTED"
+    REMOVED   = "REMOVED"
 
 
 class LifecycleRecord(TypedDict, total=False):
@@ -30,7 +29,7 @@ class LifecycleRecord(TypedDict, total=False):
     mask_id:            int
 
     # ── État réel du mask au moment de l'événement ────────────
-    # ∈ MaskState (PENDING / CONFIRMED / LOST) — jamais EXPIRED / CREATED / REVIVE
+    # ∈ MaskState (PENDING / CONFIRMED / LOST) — jamais REMOVED / CREATED / REVIVE
     state:              str
 
     # ── Géométrie (tuples mask.rect[0..3]) ─────────────────────
@@ -56,7 +55,7 @@ class LifecycleRecord(TypedDict, total=False):
     source:             str
 
     # ── Contexte LOST ───────────────────────────────────────────
-    # Positionné pour CONFIRMED/LOST/REVIVE/EXPIRED ; None pour CREATED
+    # Positionné pour CONFIRMED/LOST/REVIVE/REMOVED ; None pour CREATED
     lost_since_tick_frame_ts:       Optional[float]
 
     # ── Raison de l'événement (optionnel) ─────────────────────
@@ -72,7 +71,7 @@ class LifecycleRecord(TypedDict, total=False):
 if __name__ == "__main__":
     expected = [
         "CREATED", "DETECTED", "CONFIRMED", "TENTATIVE", "DEMOTED",
-        "LOST", "REVIVE", "EXPIRED", "EVICTED",
+        "LOST", "REVIVE", "REMOVED",
     ]
     members = [e.name for e in LifecycleEvent]
     print(members)

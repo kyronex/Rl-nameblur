@@ -287,12 +287,10 @@ def main(hooks=None):
                                                 mask.fast_suspect = True
                                                 mask.fast_suspect_since_frame_ts = report_ts
                                                 bench.count("fast_suspect_set_total")
-                                        elif mask is not None and mask.state in (MaskState.PENDING, MaskState.CONFIRMED):
+                                        else:
                                             tracker.registry.force_lost(
                                                 uid, report_ts, event_frame_id=report_frame_id, reason=reason
                                             )
-                                        else:
-                                            bench.count("fast_lost_report_ineligible_state_total")
                                 fast_views = [t[5] for t in fast_result.updates]
                                 if last_accepted_slow_frame_id is None:
                                     bench.count("fast_apply_no_slow_total")

@@ -228,7 +228,7 @@ class Mask:
                 self.frames_matched = 0
                 bench.count("mask_to_lost_total")
                 bench.probe("mask_lost_latency_ms", (detected_frame_ts - self.created_frame_ts) * 1000.0)
-                bench.emit_lifecycle(LifecycleEvent.LOST, self, event_frame_id=event_frame_id, reason=None)
+                bench.emit_lifecycle(LifecycleEvent.LOST, self, event_frame_id=event_frame_id, reason=reason)
         lost_tick_defined = self.lost_since_tick_frame_ts is not None
         lost_detect_defined = self.lost_since_detect_frame_ts is not None
         invariant_ok = ((self.state == MaskState.LOST) == lost_tick_defined
