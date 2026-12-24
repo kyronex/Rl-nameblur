@@ -313,9 +313,15 @@ if TYPE_CHECKING:
     from tracker.models import TrackerConfig
 
 @dataclass(frozen=True)
+class BenchConfig:
+    enabled: bool
+    max_events: int
+
+@dataclass(frozen=True)
 class RuntimeConfig:
     capture: "CaptureConfig"
     tracker: "TrackerConfig"
+    bench: BenchConfig
 
 def _map_fields(flat: dict, fields: tuple[str, ...]) -> tuple[dict, list[str]]:
     values, errors = {}, []
@@ -330,13 +336,24 @@ def _map_fields(flat: dict, fields: tuple[str, ...]) -> tuple[dict, list[str]]:
     return values, errors
 
 def build_runtime_config(flat: dict) -> RuntimeConfig:
-    """Mappe, valide et assemble les domaines capture et tracker."""
+    """Mappe, valide et assemble les domaines capture, tracker et bench."""
+    if "debug.bench.events.max_events" not in flat:
+        raise ConfigError("Configuration invalide:\n- debug.bench.events.max_events: clé obligatoire absente")
     # Import local obligatoire : capture.__init__ importe CaptureConfig.
     from capture.config import CaptureConfig
     from tracker.models import TrackerConfig
 
     capture_values, errors = _map_fields(flat, _CAPTURE_FIELDS)
     tracker_values, tracker_map_errors = _map_fields(flat, _TRACKER_FIELDS)
+    if "debug.bench.events.max_events" not in flat:
+        errors.append("debug.bench.events.max_events: clé obligatoire absente")
+    bench_enabled = flat.get("debug.bench.enabled", False)
+    bench_max_events = flat.get("debug.bench.events.max_events")
+    if not isinstance(bench_enabled, bool):
+        errors.append("debug.bench.enabled: doit être booléen")
+    if (bench_max_events is not None and
+            (not isinstance(bench_max_events, int) or isinstance(bench_max_events, bool) or bench_max_events <= 0)):
+        errors.append("debug.bench.events.max_events: doit être un entier strictement positif")
     # Dimensions partagées et champs locaux.
     tracker_values["screen_w"] = capture_values.get("screen_w")
     tracker_values["screen_h"] = capture_values.get("screen_h")
@@ -367,4 +384,5 @@ def build_runtime_config(flat: dict) -> RuntimeConfig:
         errors.append("masks.motion.dt_cap: doit être >= capture.capture_gap_s")
     if errors:
         raise ConfigError("Configuration invalide:\n- " + "\n- ".join(errors))
-    return RuntimeConfig(CaptureConfig(**capture_values), TrackerConfig(**tracker_values))
+    return RuntimeConfig(CaptureConfig(**capture_values), TrackerConfig(**tracker_values),
+                         BenchConfig(bool(bench_enabled), int(bench_max_events)))

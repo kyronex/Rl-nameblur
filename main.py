@@ -11,8 +11,6 @@ def setup_logging():
         format="%(name)s | %(levelname)s | %(message)s"
     )
 setup_logging()
-if cfg.get("debug.bench.enabled", False):
-    bench.enable()
 
 import sys
 import time
@@ -34,8 +32,50 @@ from core.bank               import Bank
 from tracker.tracker         import Tracker
 from tracker.models          import Detection
 from bench.frame_dumper      import FrameDumperWriter
+from bench.jsonl_writer      import BenchJsonlWriter
 
 log = logging.getLogger("main")
+
+
+def _distribute_events(events, events_writer, frame_dumper):
+    """Fan out one drained batch while benchmarking is active."""
+    if not bench.active:
+        return
+    if events_writer is not None:
+        events_writer.push_events(events)
+    if frame_dumper is not None:
+        frame_dumper.on_events(events)
+
+
+def _drain_and_distribute_events(events_writer, frame_dumper):
+    """Drain and fan out pending lifecycle events, if benchmarking is active."""
+    if not bench.active:
+        return
+    _distribute_events(bench.drain(), events_writer, frame_dumper)
+
+
+def _finalize_events_and_shutdown(events_writer, frame_dumper, shutdown):
+    """Ensure shutdown runs even if the final event drain or distribution fails."""
+    try:
+        _drain_and_distribute_events(events_writer, frame_dumper)
+    finally:
+        shutdown()
+
+def shutdown(*, events_writer, frame_dumper, sender, fast_enabled,
+             fast_tracker, detector, capturer, bank, log, bench):
+    """Stop runtime components in their established shutdown order."""
+    if events_writer is not None:
+        events_writer.stop()
+    if frame_dumper is not None:
+        frame_dumper.stop()
+        log.info("FrameDumper stats: %s", frame_dumper.stats())
+    sender.stop()
+    if fast_enabled:
+        fast_tracker.stop()
+    detector.stop()
+    capturer.stop()
+    bank.stop()
+    bench.shutdown()
 
 
 def main(hooks=None):
@@ -53,6 +93,10 @@ def main(hooks=None):
     except ConfigError as exc:
         log.error("Configuration invalide: %s", exc)
         raise SystemExit(1) from exc
+    if runtime.bench.enabled:
+        bench.configure(runtime.bench)
+    else:
+        bench.disable()
     SCREEN_WIDTH  = runtime.capture.screen_w
     SCREEN_HEIGHT = runtime.capture.screen_h
     CAPTURE_FPS   = runtime.capture.capture_fps
@@ -84,7 +128,7 @@ def main(hooks=None):
     # ═══════════════════════════════════════════════════════
     #  LANCEMENT
     # ═══════════════════════════════════════════════════════
-    frame_dumper_enabled = cfg.get("debug.bench.frame_dumper.enabled", False)
+    frame_dumper_enabled = bench.active and cfg.get("debug.bench.frame_dumper.enabled", False)
     frame_ring_size = cfg.get("debug.bench.frame_dumper.ring_size", 240)
     capturer = CaptureThread(
         source=_source, target_fps=CAPTURE_FPS,
@@ -130,8 +174,19 @@ def main(hooks=None):
         sender = SendThread(sender_target, SCREEN_WIDTH, SCREEN_HEIGHT, gap_timeout_s=capture_cfg.capture_gap_s)
         sender.start()
 
-
+        events_writer = None
         try:
+            if (bench.active and cfg.get("debug.bench.writer.enabled", False)
+                    and cfg.get("debug.bench.events.enabled", False)):
+                events_writer = BenchJsonlWriter(
+                    bench, mode="events", path=cfg.get("debug.bench.events.path", "logs/json/bench_events.jsonl"),
+                    session_id=bench._session_id,
+                    queue_maxsize=int(cfg.get("debug.bench.writer.queue_maxsize", 10000)),
+                    shutdown_timeout_s=float(cfg.get("debug.bench.writer.shutdown_timeout_s", 2.0)),
+                    max_chars=cfg.get("debug.bench.writer.max_chars", None),
+                )
+                if not events_writer.start():
+                    events_writer = None
             confirmed_masks       = []
             fast_views            = []
             last_detect_seq       = 0
@@ -350,10 +405,9 @@ def main(hooks=None):
                         bench.count("main_frames_total")
                         bench.gauge("main_masks_total", len(confirmed_masks))
 
-                    if frame_dumper is not None:
-                        frame_dumper.on_events(bench.last_events())
+                    events = bench.drain()
+                    _distribute_events(events, events_writer, frame_dumper)
                     bench.push_frame()
-                    bench.push_events()
                     bench.push_detections()
                     # ── 8. FPS print toutes les 2s ──
                     elapsed = time.perf_counter() - fps_timer
@@ -393,16 +447,15 @@ def main(hooks=None):
             log.info("\n🛑 Arrêt propre")
 
         finally:
-            if frame_dumper is not None:
-                frame_dumper.stop()
-                log.info("FrameDumper stats: %s", frame_dumper.stats())
-            sender.stop()
-            if fast_enabled:
-                fast_tracker.stop()
-            detector.stop()
-            capturer.stop()
-            bank.stop()
-            bench.shutdown()
+            _finalize_events_and_shutdown(
+                events_writer, frame_dumper,
+                lambda: shutdown(
+                    events_writer=events_writer, frame_dumper=frame_dumper,
+                    sender=sender, fast_enabled=fast_enabled,
+                    fast_tracker=fast_tracker, detector=detector,
+                    capturer=capturer, bank=bank, log=log, bench=bench,
+                ),
+            )
 
 if __name__ == "__main__":
     main()

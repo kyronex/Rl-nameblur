@@ -36,7 +36,7 @@ class BenchJsonlWriter:
       - "agg"     → appelle bench.snapshot_all(window_s)   — 1 ligne / interval_s
       - "frame"   → appelle bench.snapshot_frame()         — 1 ligne / frame (push externe)
       - "fast"    → appelle bench.snapshot_fast()          — 1 ligne / interval_s
-      - "events"  → appelle bench.snapshot_events()        — 1 ligne / events (push externe)
+      - "events"  → reçoit un batch lifecycle du producteur (push externe)
     Architecture queue :
       - Queue bornée (maxsize configurable).
       - Producteur : _enqueue() appelé par _tick() ou push_frame() — put_nowait().
@@ -206,17 +206,11 @@ class BenchJsonlWriter:
             return
         self._enqueue(snap)
 
-    def push_events(self):
-        """
-        No-op si mode != 'events'.
-        Proxy événementiel : draine le buffer du registry et enfile.
-        """
-        if self._mode != "events":
+    def push_events(self, events):
+        """Enqueue the supplied lifecycle batch; never reads the bench registry."""
+        if self._mode != "events" or not events:
             return
-        snap = self._bench.snapshot_events()
-        if not snap:
-            return
-        self._enqueue(snap)
+        self._enqueue({"events": {"records": list(events)}})
 
     def push_detections(self):
         if self._mode != "detections":

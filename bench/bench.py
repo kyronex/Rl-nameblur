@@ -53,6 +53,8 @@ class BenchRegistry:
                     inst._count_history = defaultdict(deque)
                     inst._gauge_history = defaultdict(deque)
                     inst._enabled = False
+                    inst._state = "UNCONFIGURED"
+                    inst._max_events = 1024
                     inst._probe_lock = threading.Lock()
                     inst._history_window = float(cfg.get("debug.bench.history_window_s", 60.0))
                     inst._writers = {}
@@ -61,7 +63,7 @@ class BenchRegistry:
                     inst._frame_probes = defaultdict(list)
                     inst._frame_counts = defaultdict(int)
                     inst._frame_notes = defaultdict(list)
-                    inst._events = {}
+                    inst._events = deque()
                     inst._detections = defaultdict(list)
                     cls._instance = inst
         return cls._instance
@@ -70,12 +72,29 @@ class BenchRegistry:
     #  Activation
     # ─────────────────────────────────────────────────────────────
 
-    def enable(self):
-        self._enabled = True
-        self._maybe_start_writers()
+    def _require_configured(self):
+        if self._state == "UNCONFIGURED":
+            raise RuntimeError("bench must be configured or disabled before use")
+
+    def configure(self, config):
+        if self._state != "UNCONFIGURED":
+            raise RuntimeError("bench may transition from UNCONFIGURED only once")
+        enabled = bool(getattr(config, "enabled", config.get("enabled", False) if isinstance(config, dict) else False))
+        max_events = int(getattr(config, "max_events", config.get("max_events") if isinstance(config, dict) else 0))
+        if max_events <= 0:
+            raise ValueError("bench.max_events must be a positive integer")
+        self._max_events = max_events
+        self._events = deque(maxlen=max_events)
+        self._enabled = enabled
+        self._state = "ACTIVE" if enabled else "DISABLED"
+        if enabled:
+            self._maybe_start_writers()
 
     def disable(self):
+        if self._state != "UNCONFIGURED":
+            raise RuntimeError("bench may transition from UNCONFIGURED only once")
         self._enabled = False
+        self._state = "DISABLED"
 
     @property
     def active(self):
@@ -96,6 +115,7 @@ class BenchRegistry:
     # ─────────────────────────────────────────────────────────────
 
     def probe(self, name: str, duration_ms: float):
+        self._require_configured()
         if not self._enabled:
             return
         now = time.perf_counter()
@@ -109,20 +129,24 @@ class BenchRegistry:
             self._frame_probes[name].append(duration_ms)
 
     def note(self, name: str, value):
+        self._require_configured()
         if not self._enabled:
             return
         with self._probe_lock:
             self._frame_notes[name].append(self._jsonable_val(value))
 
     def timer(self, name: str) -> "_BenchTimer":
+        self._require_configured()
         """Context manager mesurant un bloc et écrivant via probe(name, ms)."""
         return _BenchTimer(name, self)
 
     def last(self, name: str):
+        self._require_configured()
         """Dernière mesure brute. Retourne None si jamais mesuré."""
         return self._last.get(name, None)
 
     def count(self, name: str, n: int = 1):
+        self._require_configured()
         if not self._enabled:
             return
         now = time.perf_counter()
@@ -136,6 +160,7 @@ class BenchRegistry:
             self._frame_counts[name] += n
 
     def read_count(self, name: str) -> int:
+        self._require_configured()
         """Lecture du compteur cumulatif (depuis start). Retourne 0 si jamais incrémenté."""
         with self._probe_lock:
             return self._counters.get(name, 0)
@@ -149,6 +174,7 @@ class BenchRegistry:
         return int(self.read_gauge("missing_ts_total") or 0)
 
     def gauge(self, name: str, value: float):
+        self._require_configured()
         """Valeur instantanée écrasante + historisation."""
         if not self._enabled:
             return
@@ -161,11 +187,13 @@ class BenchRegistry:
             self._purge_history(hist, cutoff)
 
     def read_gauge(self, name: str):
+        self._require_configured()
         """Lecture de la dernière valeur de gauge. Retourne None si jamais posée."""
         with self._probe_lock:
             return self._gauges.get(name, None)
 
     def rate(self, name: str, window_s: float) -> float:
+        self._require_configured()
         """Débit (count / fenêtre) sur les `window_s` dernières secondes."""
         if not self._enabled:
             return 0.0
@@ -218,6 +246,9 @@ class BenchRegistry:
         return out
 
     def emit_lifecycle(self, event: str, mask, event_frame_id: int, reason: str | None = None):
+        self._require_configured()
+        if not self._enabled:
+            return
         if type(event_frame_id) is not int or event_frame_id < 0:
             raise ValueError("event_frame_id must be a non-negative int")
         from core.mask import MaskState
@@ -268,9 +299,14 @@ class BenchRegistry:
             "hash_history":        list(hash_hist or []),
         }
         with self._probe_lock:
-            self._events[mask_id] = record
+            if len(self._events) == self._max_events:
+                self._events.popleft()
+                self._counters["bench_events_dropped_total"] += 1
+                self._frame_counts["bench_events_dropped_total"] += 1
+            self._events.append(record)
 
     def emit_detection(self, det):
+        self._require_configured()
         if not self._enabled:
             return
         source_frame_id = int(getattr(det, "source_frame_id", -1))
@@ -287,6 +323,7 @@ class BenchRegistry:
             self._detections[source_frame_id].append(record)
 
     def snapshot_all(self, window_s: float) -> dict:
+        self._require_configured()
         """Snapshot agrégé canal 'agg' — exclut les sondes fast et writer."""
         if not self._enabled:
             return {}
@@ -336,6 +373,7 @@ class BenchRegistry:
         return {"probes": probes, "gauges": gauges, "rates": rates}
 
     def snapshot_frame(self) -> dict:
+        self._require_configured()
         """Snapshot différentiel depuis le dernier appel.
 
         Vide les buffers `_frame_probes` et `_frame_counts` après lecture.
@@ -383,6 +421,7 @@ class BenchRegistry:
         return {"probes": probes_raw, "counts": counts, "gauges": gauges, "notes": notes}
 
     def snapshot_fast(self) -> dict:
+        self._require_configured()
         """Snapshot des sondes fast_* sur la fenêtre de rétention."""
         if not self._enabled:
             return {}
@@ -431,52 +470,40 @@ class BenchRegistry:
             return {}
         return {"probes": probes, "gauges": gauges, "rates": rates}
 
-    def snapshot_events(self):
+    def drain(self) -> list[dict]:
+        """Atomically empty and return the lifecycle event FIFO."""
+        self._require_configured()
         if not self._enabled:
-            return {}
+            return []
         with self._probe_lock:
-            drained = list(self._events.values())
+            drained = list(self._events)
             self._events.clear()
-        return {"events": {"records": drained}}
+        return drained
 
     def snapshot_detections(self):
+        self._require_configured()
         if not self._enabled:
             return {}
         with self._probe_lock:
             drained = [r for recs in self._detections.values() for r in recs]
             self._detections.clear()
-        return {"detections": {"records": drained}}
-
-    # ─────────────────────────────────────────────────────────────
-    #  Frame push (proxy vers writer frame)
-    # ─────────────────────────────────────────────────────────────
+        return {"detections": {"records": drained}} if drained else {}
 
     def push_frame(self):
-        """Appelé par main.py à chaque frame capturée. No-op si writer frame inactif."""
+        self._require_configured()
+        if not self._enabled:
+            return
         writer = self._writers.get("frame")
         if writer is not None:
             writer.push_frame()
 
-    def push_events(self):
-        """Appelé par main.py à chaque frame capturée. No-op si writer frame inactif."""
-        writer = self._writers.get("events")
-        if writer is not None:
-            writer.push_events()
-
     def push_detections(self):
+        self._require_configured()
+        if not self._enabled:
+            return
         writer = self._writers.get("detections")
         if writer is not None:
             writer.push_detections()
-
-    def last_events(self) -> list[dict]:
-        """Lecture NON-destructive des LifecycleRecords courants (le buffer n'est pas vidé : snapshot_events() du writer reste intact).
-        Retourne [] si le writer events est inactif."""
-        writer = self._writers.get("events")
-        if writer is None:
-            return []
-        with self._probe_lock:
-            return list(self._events.values())
-
 
     # ─────────────────────────────────────────────────────────────
     #  Résumé console
@@ -525,8 +552,9 @@ class BenchRegistry:
                 parts.append(f"total={entry['total']}")
             print(f"  {name:<28} {' | '.join(parts)}")
 
-    def reset(self):
-        """Reset complet des probes, compteurs, gauges, historiques et buffers frame."""
+    def reset_for_tests(self):
+        """Stop all writers and restore a clean UNCONFIGURED singleton."""
+        self.shutdown()
         with self._probe_lock:
             self._counters.clear()
             self._last.clear()
@@ -537,7 +565,12 @@ class BenchRegistry:
             self._frame_probes.clear()
             self._frame_counts.clear()
             self._frame_notes.clear()
-
+            self._events.clear()
+            self._detections.clear()
+        self._enabled = False
+        self._state = "UNCONFIGURED"
+        self._max_events = 1024
+        self._session_id = ""
 
     # ─────────────────────────────────────────────────────────────
     #  Writers JSONL — cycle de vie
@@ -559,7 +592,7 @@ class BenchRegistry:
         max_chars_cfg = cfg.get("debug.bench.writer.max_chars", None)
         max_chars = int(max_chars_cfg) if max_chars_cfg is not None else None
 
-        for mode in ("agg", "frame", "fast", "events", "detections"):
+        for mode in ("agg", "frame", "fast", "detections"):
             if not cfg.get(f"debug.bench.{mode}.enabled", False):
                 continue
             path = cfg.get(f"debug.bench.{mode}.path", f"logs/json/bench_{mode}.jsonl")

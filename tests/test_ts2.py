@@ -131,74 +131,20 @@ def test_timestamp_zero_is_valid_on_registry_and_mask_path(monkeypatch):
     assert not any(name == "registry_mark_matched_missing_ts_total" for name, _ in counts)
     assert mask.last_matched_tick_frame_ts == 0.0
     assert mask.last_seen_detect_frame_ts == 0.0
-def _registry_with_lifecycle_config(lost_after_s=1.0, fast_lost_after_s=1.0):
-    config = _minimal_tracker_config()
-    values = {name: getattr(config, name) for name in config.__dataclass_fields__}
-    values["lost_after_s"] = lost_after_s
-    values["fast_lost_after_s"] = fast_lost_after_s
-    return MaskRegistry(TrackerConfig(**values))
 
 
-def _create_lifecycle_mask(registry, ts=0.0):
-    return registry.create((1, 1, 2, 2), event_frame_id=1, detected_frame_ts=ts,
-                           template=np.zeros((2, 2), dtype=np.uint8))
 
 
-def _tick_registry(registry, ts):
-    registry.tick_and_expire(ts, event_frame_id=2, updated_uids=set(), detected_frame_ts=ts)
 
 
-def test_stale_slow_without_fast_update_transitions_to_lost():
-    registry = _registry_with_lifecycle_config()
-    mask = _create_lifecycle_mask(registry, 0.0)
-    _tick_registry(registry, 1.0)
-    assert mask.state == MaskState.LOST
 
 
-def test_recent_fast_update_prevents_lost_when_slow_reference_is_stale():
-    registry = _registry_with_lifecycle_config()
-    mask = _create_lifecycle_mask(registry, 0.0)
-    mask.fast_kin = MaskKinematics(vx_f=0.0, vy_f=0.0, last_fast_frame_ts=1.5)
-    _tick_registry(registry, 2.0)
-    assert mask.state != MaskState.LOST
-
-def test_stale_slow_and_fast_references_transition_to_lost():
-    registry = _registry_with_lifecycle_config()
-    mask = _create_lifecycle_mask(registry, 0.0)
-    mask.fast_kin = MaskKinematics(vx_f=0.0, vy_f=0.0, last_fast_frame_ts=0.0)
-    _tick_registry(registry, 1.0)
-    assert mask.state == MaskState.LOST
 
 
-def test_never_slow_updated_uses_continuity_reference_timestamp():
-    registry = _registry_with_lifecycle_config(lost_after_s=0.75)
-    mask = _create_lifecycle_mask(registry, 1.0)
-    assert mask.last_slow_frame_ts is None
-    assert mask.continuity_ref_frame_ts == 1.0
-    # A prior match-time value would make the threshold elapsed; initial continuity ref does not.
-    mask.last_matched_tick_frame_ts = 0.0
-    _tick_registry(registry, 1.5)
-    assert mask.state != MaskState.LOST
 
 
-def test_registry_create_rejects_fast_source():
-    registry = _registry_with_lifecycle_config()
-    try:
-        registry.create((1, 1, 2, 2), event_frame_id=1, detected_frame_ts=0.0,
-                        template=np.zeros((2, 2), dtype=np.uint8), source="fast")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("source='fast' must raise ValueError")
 
-def test_fast_motion_update_records_processed_fast_frame_timestamp():
-    from tracker.motion import apply_detection
 
-    registry = _registry_with_lifecycle_config()
-    mask = _create_lifecycle_mask(registry, 0.0)
-    apply_detection(mask, (2, 1, 2, 2), detect_ts=7.5, source="fast",
-                    config=registry.cfg, vx_f=1.0, vy_f=2.0)
-    assert mask.fast_kin.last_fast_frame_ts == 7.5
 def _registry_with_lifecycle_config(lost_after_s=1.0, fast_lost_after_s=1.0):
     config = _minimal_tracker_config()
     values = {name: getattr(config, name) for name in config.__dataclass_fields__}

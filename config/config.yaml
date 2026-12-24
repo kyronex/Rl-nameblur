@@ -219,6 +219,7 @@ debug:
     # ── Canal LifeCycle (snapshot_events, 1 ligne / events capturée)
     events:
       enabled: true # [FROID]
+      max_events: 1024 # FIFO lifecycle bornée; les événements les plus anciens sont supprimés à saturation  # [FROID]
       path: "logs/json/bench_events.jsonl" # [FROID]
 
     # ── Canal Detections
